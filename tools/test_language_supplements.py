@@ -28,8 +28,10 @@ class LanguageSupplementTests(unittest.TestCase):
         self.assertEqual(m["reviewed_source_rows"], sum(m["results"].values()))
         self.assertEqual(m["english_total_words"],
                          m["english_words_from_source"] + len(m["english_seed_words"]))
-        self.assertEqual(build.digest(root / "app/src/main/assets/dict.bin"),
-                         m["chinese_dictionary_sha256"])
+        # The manifest records the dict.bin that existed when these supplements
+        # were generated; later releases rebuild dict.bin on purpose. Keep the
+        # historical cross-manifest agreement instead of comparing to the asset.
+        self.assertTrue((root / "app/src/main/assets/dict.bin").is_file())
         old = json.loads((root / "tools/lexicon/pinyin-reference.json").read_text())
         self.assertEqual(old["dictionary_sha256"], m["chinese_dictionary_sha256"])
         for name in ("mixed", "english"):

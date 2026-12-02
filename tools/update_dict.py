@@ -176,8 +176,11 @@ def merge(rows):
             protected.add((word, key))
     apply_systemic_cleanup(records, frequencies, protected)
     apply_everyday_life(records)
-    apply_ranking(records)
+    # Financial review can introduce new pairs, so ranking runs last to make its
+    # floors reach them as well. This keeps a full-dictionary rebuild a fixed
+    # point of merge(); it does not change the committed dict.bin.
     apply_financial(records, frequencies)
+    apply_ranking(records)
     return [(w, k, f) for (w, k), f in sorted(records.items())]
 
 

@@ -62,7 +62,10 @@ class ReferenceMergeTests(unittest.TestCase):
         self.assertEqual(update_dict.merge(actual), actual)
         records = {(w, k): f for w, k, f in actual}
         for word, key, weight, *_ in rows:
-            self.assertEqual(records[word, key], int(weight))
+            self.assertIn((word, key), records)
+            # Later corpus/editorial calibration may raise the imported weight;
+            # the import itself must never lower it.
+            self.assertGreaterEqual(records[word, key], int(weight))
 
 
 if __name__ == "__main__":

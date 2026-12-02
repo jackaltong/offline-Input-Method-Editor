@@ -36,7 +36,7 @@ MiniIME 是纯离线输入法：安装包不申请 `INTERNET` 权限，键盘、
 
 发布用签名密钥**不在本仓库中**，也不应提交到任何公开位置。
 
-如果你在历史提交或第三方镜像中发现了 `tools/minime.keystore`（密码 `minime123` 的开发临时密钥），请注意它不是可信发布密钥，不要用于签名正式分发版本。校验正式版本请参考 `releases/<version>/release.json` 中的证书指纹。
+校验下载的 APK 请参考 `releases/<version>/release.json` 中的签名证书 SHA-256 指纹。
 
 ## 支持的版本
 

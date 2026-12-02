@@ -22,6 +22,8 @@ bash tools/test_engine.sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_*.py'
 ```
 
+> 词库相关的 `.json` 清单记录的是**生成当时**的数量与哈希。后续版本会正常重建 `dict.bin`，所以这些测试校验的是「词库不小于清单」「重复执行结果不变」「补充读音只升不降」等不变量，而不是和旧版本逐字相等。
+
 Android 服务和绘制键盘的 JVM 回归测试使用 Robolectric：
 
 ```bash

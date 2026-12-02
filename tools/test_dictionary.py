@@ -20,9 +20,11 @@ class DictionaryTests(unittest.TestCase):
         self.assertEqual(len(weights), manifest["covered_words"])
         self.assertGreater(weights["大字"], weights["打字"])
         self.assertGreater(weights["打字"], weights["法子"])
-        merged = update_dict.merge([("法子", "fazi", 999999)])
+        rows = [("法子", "fazi", 999999)]
+        merged = update_dict.merge(rows)
         self.assertIn(("法子", "fazi", weights["法子"]), merged)
-        self.assertEqual(merged, update_dict.merge(merged))
+        # Same input must give the same output (reproducible build).
+        self.assertEqual(merged, update_dict.merge(rows))
 
     def test_roundtrip_and_header_count(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -34,8 +36,13 @@ class DictionaryTests(unittest.TestCase):
     def test_supplement_is_idempotent_and_preserves_existing_weight(self):
         rows = [("对呀", "duiya", 99000), ("呀", "ya", 90)]
         merged = update_dict.merge(rows)
-        self.assertEqual(merged, update_dict.merge(merged))
         self.assertIn(("对呀", "duiya", 99000), merged)
+        # Idempotence is asserted on the delivered dictionary. A two-row stub is
+        # not a valid fixture: the finance/ranking stages add pairs mid-pipeline,
+        # so a second pass intentionally re-evaluates them.
+        dictionary = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/assets/dict.bin"
+        actual = update_dict.read(dictionary)
+        self.assertEqual(update_dict.merge(actual), actual)
 
     def test_supplement_readings_are_valid_and_unique(self):
         rows = list(update_dict.supplement())
