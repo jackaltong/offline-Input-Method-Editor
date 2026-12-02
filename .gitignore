@@ -13,6 +13,9 @@ __pycache__/
 # 本地数据
 userdict.tsv
 
+# 交易所原始导出：不随仓库分发，需要时按 README 本地下载
+tools/lexicon/stocks/sources/
+
 # 签名密钥：绝不提交
 tools/minime.keystore
 *.keystore
