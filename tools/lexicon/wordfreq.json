@@ -1,0 +1,14 @@
+{
+  "source": "https://pypi.org/project/wordfreq/3.1.1/",
+  "methodology": "https://github.com/rspeer/wordfreq/blob/master/README.md",
+  "snapshot_limit": "Source data through approximately 2021; not live IME selection statistics",
+  "version": "3.1.1",
+  "table": "zh / large",
+  "source_sha256": "e079d7aaff1cfb92874850cb3ffbc7b611af939d9d671c1cbda932d968467cdd",
+  "license": "CC-BY-SA-4.0",
+  "transform": "max(1, round(raw_frequency * 100000000)); same estimate for all readings",
+  "uncovered": "Preserve legacy/editorial weights; not measured by this corpus",
+  "covered_words": 218426,
+  "dictionary_words": 481879,
+  "output_sha256": "d3cf3deeccc717fd4ee11399cedbae5ab6fda51c9cfd713a8efe9ee49c40eca6"
+}

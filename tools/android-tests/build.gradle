@@ -1,0 +1,49 @@
+plugins { id 'java' }
+repositories {
+    mavenCentral()
+    maven { url 'https://dl.google.com/dl/android/maven2/' }
+}
+sourceSets {
+    main {
+        java {
+            srcDir '../../app/src/main/java'
+        }
+    }
+}
+dependencies {
+    compileOnly 'org.robolectric:android-all:14-robolectric-10818077'
+    testImplementation 'org.robolectric:android-all:14-robolectric-10818077'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+// Robolectric depends on AndroidX AARs; this is a plain JVM project, so expose
+// their classes.jar files without requiring the Android Gradle plugin.
+def unpackAars = tasks.register('unpackAars') {
+    def target = layout.buildDirectory.dir('aar-jars')
+    outputs.dir(target)
+    doLast {
+        configurations.testRuntimeClasspath.files.findAll { it.name.endsWith('.aar') }.each { aar ->
+            copy {
+                from zipTree(aar)
+                include 'classes.jar'
+                into target.get().dir(aar.name)
+            }
+        }
+    }
+}
+test {
+    inputs.file('../../app/src/main/assets/dict.bin')
+    inputs.file('../../app/src/main/assets/english.tsv')
+    inputs.file('../../app/src/main/assets/mixed.tsv')
+    inputs.file('../../app/src/main/assets/stocks.tsv')
+    dependsOn unpackAars
+    doFirst {
+        classpath += files(fileTree(layout.buildDirectory.dir('aar-jars')) { include '**/*.jar' })
+    }
+    maxHeapSize = '1g'
+    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    systemProperty 'minime.root', file('../..').absolutePath
+    testLogging { events 'passed', 'failed'; exceptionFormat 'full' }
+}
+// Keep generated build files outside the delivered source tree.
+layout.buildDirectory = file(System.getenv('MINIME_ANDROID_TEST_OUT') ?: '/tmp/minime-android-tests')

@@ -1,0 +1,36 @@
+name: Feature request
+description: 提出新的输入能力、词库扩充或交互改进
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提出词库或排序相关需求时，请附上具体输入序列与期望候选，便于回归测试覆盖。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的问题
+      description: 当前哪里不好用？在什么场景下出现？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的方案
+      description: 你希望输入什么、得到什么结果
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代方案
+    validations:
+      required: false
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: 约束确认
+      options:
+        - label: 该功能可以完全离线实现，不需要新增网络权限
+          required: true

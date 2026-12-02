@@ -1,0 +1,53 @@
+{
+  "input_records": 547655,
+  "input_unique_words": 538127,
+  "input_unique_raw_readings": 547655,
+  "input_duplicate_raw_records": 0,
+  "normalized_spelling_records": 234,
+  "record_results": {
+    "新增词条读音": 378517,
+    "已有词及读音": 158671,
+    "已有词补充读音": 2582,
+    "未导入": 7885
+  },
+  "added_unique_words": 369569,
+  "added_single_characters": 0,
+  "added_multi_character_words": 369569,
+  "added_readings_for_new_words": 378517,
+  "added_readings_for_existing_words": 2582,
+  "existing_words_with_added_readings": 2549,
+  "added_reading_records": 381099,
+  "skipped_records": 7885,
+  "skip_reasons": {
+    "含非支持汉字、字母、数字或空词条": 7885
+  },
+  "before_unique_words": 508282,
+  "after_unique_words": 877851,
+  "before_reading_records": 509399,
+  "after_reading_records": 890498,
+  "weight_sources": {
+    "fallback-8-not-corpus-frequency": 353173,
+    "wordfreq-3.1.1-zh-large": 25344,
+    "conservative-alternate-reading": 2582
+  },
+  "source_file": "主拼音词组库.csv",
+  "source_sha256": "252c889a774b1af9d6f8b62ef117cc7be50548f403a66424b056586ff045a3fc",
+  "source_license": "User supplied; no redistribution license supplied",
+  "source_columns_used": [
+    "词条",
+    "拼音序列",
+    "拼音无分隔",
+    "字数",
+    "记录序号"
+  ],
+  "source_scores": "Ignored: unverified scale, not treated as frequency",
+  "reading_source": "Explicit source pinyin, no generated readings",
+  "normalization": "lue -> lve; nue -> nve; no changes to word glyphs",
+  "deduplication": "Exact word + normalized pinyin; count added words separately",
+  "weighting": "New words: exact wordfreq estimate * 1e8 rounded min 1, else 8. Extra readings of baseline words: min(8, baseline maximum weight). All baseline triples unchanged.",
+  "baseline_sha256": "136fa468d46366d2c5b8b55eae7b988c1e7252ffbcf891c7b0884884d7b46497",
+  "dictionary_sha256": "b97ee59fc21fa5655fa8eab01602ab209efea7aedcbefd1b0408ac1556548006",
+  "output_sha256": "0f5aa6b1f56eca4ed4727976c8d92bec5706dd5065674d3f95a5abdcb23c72a5",
+  "wordfreq_source": "https://pypi.org/project/wordfreq/3.1.1/",
+  "wordfreq_data_sha256": "e079d7aaff1cfb92874850cb3ffbc7b611af939d9d671c1cbda932d968467cdd"
+}

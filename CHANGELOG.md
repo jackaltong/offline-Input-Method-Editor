@@ -1,0 +1,61 @@
+# 更新日志
+
+本项目采用语义化版本号（`MAJOR.MINOR.PATCH`）。每个版本的完整技术说明见 [`docs/iterations/`](docs/iterations/)。
+
+| 版本 | 日期 | 主要内容 | 详情 |
+|---|---|---|---|
+| **1.34.0** | 2026-12-02 | Candidate Selection Logic Fix & Broad Medical / Geographic / Civic Lexicon Expansion | [说明](docs/iterations/ITERATION-1.34.0.md) |
+| **1.33.0** | 2026-12-02 | Clean-Room 4M Neural Reranker Weight Replacement & Compliance Archival | [说明](docs/iterations/ITERATION-1.33.0.md) |
+| **1.32.0** | 2026-11-28 | Root Causes Uncovered From hongshaoguiyu / 红烧 → guiyu | [说明](docs/iterations/ITERATION-1.32.0.md) |
+| **1.31.0** | 2026-11-27 | Macro/Financial Lexicon & Context Rerank After Partial Commit (jiangzhunjiangxi / 降准 → 降息) | [说明](docs/iterations/ITERATION-1.31.0.md) |
+| **1.30.0** | 2026-11-25 | Systemic Dictionary & Ranking Fixes (Triggered by shuidedailihang / shuide / shui) | [说明](docs/iterations/ITERATION-1.30.0.md) |
+| **1.29.0** | 2026-11-25 | 九键隐藏指纹加密保险箱 + 背景 5 套动态特效皮肤 | [说明](docs/iterations/ITERATION-1.29.0.md) |
+| **1.28.0** | 2026-11-25 | 口语词库护栏 + 锁音完整纠错 + 学习防污染 + 发版加固 | [说明](docs/iterations/ITERATION-1.28.0.md) |
+| **1.27.2** | 2026-11-25 | 九键左侧符号栏扩展与上下滑动 | [说明](docs/iterations/ITERATION-1.27.2.md) |
+| **1.27.1** | 2026-11-25 | 体验设置“本地 AI 重排”开关 + 剪贴板列表间距优化 | [说明](docs/iterations/ITERATION-1.27.1.md) |
+| **1.27.0** | 2026-11-24 | 端侧 4M 神经语言模型同步重排（C + ARM NEON JNI） | [说明](docs/iterations/ITERATION-1.27.0.md) |
+| **1.26.0** | 2026-11-24 | 离线 2-gram 语言模型 + 端侧个性化学习 + 锁音纠错修复 | [说明](docs/iterations/ITERATION-1.26.0.md) |
+| **1.25.0** | 2026-11-24 | 九键离线纠错引擎升级（音节格 + 多键连错 + 触点坐标/时序融合） | [说明](docs/iterations/ITERATION-1.25.0.md) |
+| **1.24.0** | 2026-11-23 | 金融词库系统补查 | [说明](docs/iterations/ITERATION-1.24.0.md) |
+| **1.23.0** | 2026-11-23 | 回车布局 | [说明](docs/iterations/ITERATION-1.23.0.md) |
+| **1.22.0** | 2026-11-22 | 持续使用性能 | [说明](docs/iterations/ITERATION-1.22.0.md) |
+| **1.21.0** | 2026-11-22 | 左侧选音后的单字候选 | [说明](docs/iterations/ITERATION-1.21.0.md) |
+| **1.20.0** | 2026-11-20 | 股票名称补词 | [说明](docs/iterations/ITERATION-1.20.0.md) |
+| **1.19.2** | 2026-11-20 | 顶部隐藏键 | [说明](docs/iterations/ITERATION-1.19.2.md) |
+| **1.19.1** | 2026-11-20 | 时间显示：三连点切换 | [说明](docs/iterations/ITERATION-1.19.1.md) |
+| **1.19.0** | 2026-11-20 | 本地背景 | [说明](docs/iterations/ITERATION-1.19.0.md) |
+| **1.18.1** | 2026-11-19 | 修复隐藏时间后的长按恢复 | [说明](docs/iterations/ITERATION-1.18.1.md) |
+| **1.18.0** | 2026-11-19 | 固定栏高、底部信息栏与连续选音 | [说明](docs/iterations/ITERATION-1.18.0.md) |
+| **1.17.3** | 2026-11-19 | 修复学习记录覆盖单字词频 | [说明](docs/iterations/ITERATION-1.17.3.md) |
+| **1.17.2** | 2026-11-19 | 常用短语与九键排序 | [说明](docs/iterations/ITERATION-1.17.2.md) |
+| **1.17.1** | 2026-11-19 | 整词预览与候选一致 | [说明](docs/iterations/ITERATION-1.17.1.md) |
+| **1.17.0** | 2026-11-19 | 整词输入 | [说明](docs/iterations/ITERATION-1.17.0.md) |
+| **1.16.1** | 2026-11-18 | 本次调整候选上方拼音字母间距，versionCode 21。 | [说明](docs/iterations/ITERATION-1.16.1.md) |
+| **1.16.0** | 2026-11-18 | 本次调整 | [说明](docs/iterations/ITERATION-1.16.0.md) |
+| **1.15.1** | 2026-11-18 | 修复拼音编辑条显示数字 | [说明](docs/iterations/ITERATION-1.15.1.md) |
+| **1.15.0** | 2026-11-17 | 点选任意拼音位置插入 | [说明](docs/iterations/ITERATION-1.15.0.md) |
+| **1.14.0** | 2026-11-17 | 双指快打与九键缺键、多键纠错 | [说明](docs/iterations/ITERATION-1.14.0.md) |
+| **1.13.0** | 2026-11-17 | 汉字混合词与英文候选补全 | [说明](docs/iterations/ITERATION-1.13.0.md) |
+| **1.12.0** | 2026-11-17 | 主拼音词组库合并 | [说明](docs/iterations/ITERATION-1.12.0.md) |
+| **1.11.0** | 2026-11-17 | 用户参考词库合并 | [说明](docs/iterations/ITERATION-1.11.0.md) |
+| **1.10.0** | 2026-11-17 | 常用符号与剪贴板历史 | [说明](docs/iterations/ITERATION-1.10.0.md) |
+| **1.9.0** | 2026-11-16 | 同码排序与选词记忆 | [说明](docs/iterations/ITERATION-1.9.0.md) |
+| **1.8.0** | 2026-11-16 | 前段候选与左侧逐字选音 | [说明](docs/iterations/ITERATION-1.8.0.md) |
+| **1.7.0** | 2026-11-16 | 九键读音选择与连续选字 | [说明](docs/iterations/ITERATION-1.7.0.md) |
+| **1.6.0** | 2026-11-16 | 中文词库扩充 | [说明](docs/iterations/ITERATION-1.6.0.md) |
+| **1.5.0** | 2026-11-16 | 迭代说明 | [说明](docs/iterations/ITERATION-1.5.0.md) |
+| **1.4.0** | 2026-11-16 | 迭代说明 | [说明](docs/iterations/ITERATION-1.4.0.md) |
+
+## 版本号规则
+
+- **MAJOR**：不兼容的存储格式或行为变更
+- **MINOR**：新增功能、词库扩充或排序策略调整
+- **PATCH**：缺陷修复，不改变数据结构
+
+## 发布流程
+
+1. 更新 `app/src/main/AndroidManifest.xml` 中的 `versionName` / `versionCode`
+2. 在 `docs/iterations/` 新增 `ITERATION-<version>.md`
+3. 构建并验证 APK：`bash tools/build_apk.sh`
+4. 归档到 `releases/<version>/`（APK、`.sha256`、`release.json`）
+5. 在本文件表格中追加一行

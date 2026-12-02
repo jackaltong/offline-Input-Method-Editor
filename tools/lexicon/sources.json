@@ -1,0 +1,169 @@
+{
+  "sources": [
+    {
+      "file": "THUOCL_IT.txt",
+      "url": "https://raw.githubusercontent.com/thunlp/THUOCL/a30ce79d895d01ab5132a5c74c29703ff7efb4cc/data/THUOCL_IT.txt",
+      "license": "MIT",
+      "sha256": "e8cd42c9f5559735fa3bfb91515cbe051f991efd4a803038a1d5c0da85af3526",
+      "bytes": 308187
+    },
+    {
+      "file": "THUOCL_caijing.txt",
+      "url": "https://raw.githubusercontent.com/thunlp/THUOCL/a30ce79d895d01ab5132a5c74c29703ff7efb4cc/data/THUOCL_caijing.txt",
+      "license": "MIT",
+      "sha256": "68e63d2009e59c6f388eeaa789d19b6a681657de3e8e56cc3479b21cd8548542",
+      "bytes": 62296
+    },
+    {
+      "file": "THUOCL_chengyu.txt",
+      "url": "https://raw.githubusercontent.com/thunlp/THUOCL/a30ce79d895d01ab5132a5c74c29703ff7efb4cc/data/THUOCL_chengyu.txt",
+      "license": "MIT",
+      "sha256": "c339d5d6e37d4f8ecdcb82f2a02b7fdfc66796f0a5215155f2aff8a77e89a7eb",
+      "bytes": 166549
+    },
+    {
+      "file": "THUOCL_diming.txt",
+      "url": "https://raw.githubusercontent.com/thunlp/THUOCL/a30ce79d895d01ab5132a5c74c29703ff7efb4cc/data/THUOCL_diming.txt",
+      "license": "MIT",
+      "sha256": "ca5574399da5750a2c36dc373f36e31a66ed1f8a4b21646df6ca44ec0b888d89",
+      "bytes": 640673
+    },
+    {
+      "file": "THUOCL_medical.txt",
+      "url": "https://raw.githubusercontent.com/thunlp/THUOCL/a30ce79d895d01ab5132a5c74c29703ff7efb4cc/data/THUOCL_medical.txt",
+      "license": "MIT",
+      "sha256": "a01f39f1677af0b6a620bbc68bf293e8e436f06248b74adb625cd61d9ad7bbcd",
+      "bytes": 308805
+    },
+    {
+      "file": "THUOCL_food.txt",
+      "url": "https://raw.githubusercontent.com/thunlp/THUOCL/a30ce79d895d01ab5132a5c74c29703ff7efb4cc/data/THUOCL_food.txt",
+      "license": "MIT",
+      "sha256": "084caa96ad4f976720003e9420097ba7cb5ddbb17f9f8c8f76bc4b8e0cc777fd",
+      "bytes": 144749
+    },
+    {
+      "file": "THUOCL_law.txt",
+      "url": "https://raw.githubusercontent.com/thunlp/THUOCL/a30ce79d895d01ab5132a5c74c29703ff7efb4cc/data/THUOCL_law.txt",
+      "license": "MIT",
+      "sha256": "8ef1a5f41052ac95dedde88b167c5031a43b3e0211bf128b6125736cc76ef7b2",
+      "bytes": 277745
+    },
+    {
+      "file": "THUOCL_car.txt",
+      "url": "https://raw.githubusercontent.com/thunlp/THUOCL/a30ce79d895d01ab5132a5c74c29703ff7efb4cc/data/THUOCL_car.txt",
+      "license": "MIT",
+      "sha256": "58ffd756b89e8574852bc72c254276a1d7fa8821342eb3cbf3be73ca33ab921c",
+      "bytes": 32492
+    },
+    {
+      "file": "THUOCL_animal.txt",
+      "url": "https://raw.githubusercontent.com/thunlp/THUOCL/a30ce79d895d01ab5132a5c74c29703ff7efb4cc/data/THUOCL_animal.txt",
+      "license": "MIT",
+      "sha256": "bcdc95a32fe713d4bc32957ae26174e3b464908e318e821c9abb295e90249145",
+      "bytes": 320553
+    },
+    {
+      "file": "phrase.txt",
+      "url": "https://raw.githubusercontent.com/mozillazg/phrase-pinyin-data/4afa3226ce53c9138b939e83c3bb294dbe0da511/pinyin.txt",
+      "license": "MIT",
+      "sha256": "5d4d86b1337bb2fca95bc5135564a821bfdb40597481ee3e3871bf52d4668622",
+      "bytes": 1257452
+    },
+    {
+      "file": "provinces.json",
+      "url": "https://raw.githubusercontent.com/modood/Administrative-divisions-of-China/c49d495b40ac73eb1a66f6eeae5f8fd10696f035/dist/provinces.json",
+      "license": "WTFPL-2.0",
+      "sha256": "a7e6a230102fee054daa7f63d91ca8da4320c11a2ddd4e5f093999b579fd7d4f",
+      "bytes": 1081
+    },
+    {
+      "file": "cities.json",
+      "url": "https://raw.githubusercontent.com/modood/Administrative-divisions-of-China/c49d495b40ac73eb1a66f6eeae5f8fd10696f035/dist/cities.json",
+      "license": "WTFPL-2.0",
+      "sha256": "3f569aaa0bfbeba72f1597657511c64f54107baae71710fef7146f390a41af32",
+      "bytes": 19528
+    },
+    {
+      "file": "areas.json",
+      "url": "https://raw.githubusercontent.com/modood/Administrative-divisions-of-China/c49d495b40ac73eb1a66f6eeae5f8fd10696f035/dist/areas.json",
+      "license": "WTFPL-2.0",
+      "sha256": "fbe1575eecba4ffd4d50c3d2d6887bd873ceca6a203fb2d66698b5007826b6b6",
+      "bytes": 228316
+    },
+    {
+      "file": "THUOCL-LICENSE.txt",
+      "url": "https://raw.githubusercontent.com/thunlp/THUOCL/a30ce79d895d01ab5132a5c74c29703ff7efb4cc/LICENSE",
+      "license": "MIT",
+      "sha256": "db4b8cca414db4cf487b933d07a0514f77caf44f9f3d392f2bc9d7ba0d511c58",
+      "bytes": 1063
+    },
+    {
+      "file": "phrase-LICENSE.txt",
+      "url": "https://raw.githubusercontent.com/mozillazg/phrase-pinyin-data/4afa3226ce53c9138b939e83c3bb294dbe0da511/LICENSE",
+      "license": "MIT",
+      "sha256": "89ac55df747e4776088c3e77531ef61b973a1a59dd8e6a4548a58996da9a4f70",
+      "bytes": 1066
+    },
+    {
+      "file": "admin-LICENSE.txt",
+      "url": "https://raw.githubusercontent.com/modood/Administrative-divisions-of-China/c49d495b40ac73eb1a66f6eeae5f8fd10696f035/LICENSE",
+      "license": "WTFPL-2.0",
+      "sha256": "ee820ff0db4ce628569e0975ac27dc926052a9f85d102b101edb104311ef4d90",
+      "bytes": 479
+    },
+    {
+      "file": "pypinyin-LICENSE.txt",
+      "url": "https://raw.githubusercontent.com/mozillazg/python-pinyin/v0.55.0/LICENSE.txt",
+      "license": "MIT",
+      "sha256": "1e6c90014b4912815c296ee64bb6f6280af47e6d4c5d80e86232dfc5defe764c",
+      "bytes": 1105
+    }
+  ],
+  "pypinyin_version": "0.55.0",
+  "entries": 130232,
+  "accepted_by_category": {
+    "IT": 12855,
+    "animal": 17248,
+    "caijing": 3820,
+    "car": 1750,
+    "chengyu": 8519,
+    "diming": 44794,
+    "food": 8970,
+    "law": 8367,
+    "medical": 18743,
+    "互联网与人工智能": 106,
+    "医疗健康": 186,
+    "娱乐运动宠物": 176,
+    "居住家庭": 102,
+    "工作办公": 134,
+    "常见地名与简称": 610,
+    "教育考试": 128,
+    "日常聊天": 124,
+    "汽车能源": 97,
+    "法律政务": 101,
+    "社交俚语": 165,
+    "社保财税": 82,
+    "约会出行": 95,
+    "行政区划": 3331,
+    "行政区划简称": 2908,
+    "输入与数码": 80,
+    "金融房产": 122,
+    "餐饮购物": 117
+  },
+  "skipped_by_category": {
+    "IT": 3145,
+    "animal": 39,
+    "caijing": 10,
+    "car": 2,
+    "diming": 8,
+    "food": 3,
+    "law": 1528,
+    "medical": 6,
+    "行政区划": 11,
+    "行政区划简称": 1
+  },
+  "output_sha256": "6c023609df7d5604122b4f19ad554cb5fc0629ac1497955882c007205e619916",
+  "scope": "Chinese-only 2–12 characters, at most 40 pinyin keys; administrative names are a 2023 snapshot, not a current legal registry",
+  "weighting": "THUOCL: clamp(round(log(1+DF)*16),4,400); admin 80–700; maintained scene weights are editorial"
+}

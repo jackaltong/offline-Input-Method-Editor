@@ -1,0 +1,24 @@
+{
+  "baseline": "1.5.0",
+  "version": "1.6.0",
+  "entry_count_before": 384163,
+  "entry_count_after": 482951,
+  "new_word_reading_pairs": 98788,
+  "new_distinct_words": 98293,
+  "boosted_existing_pairs": 27913,
+  "manual_scene_terms": 2418,
+  "dictionary_sha256": "2e4c9356581960cb4090d3c48401910b629cc4ca5d2fe91fef82c84b6522cc79",
+  "cases": 173,
+  "before": {
+    "atomic": 93,
+    "full_top160": 157,
+    "nine_top160": 144,
+    "nine_top12": 125
+  },
+  "after": {
+    "atomic": 173,
+    "full_top160": 173,
+    "nine_top160": 173,
+    "nine_top12": 171
+  }
+}

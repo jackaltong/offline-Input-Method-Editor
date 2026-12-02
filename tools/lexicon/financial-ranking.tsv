@@ -1,0 +1,5 @@
+# word	pinyin	operation	editorial_weight	reason
+# Bounded fallback floors, not measured corpus frequency.
+量比	liangbi	floor	32	1.23 T9 rank 42; existing fallback 8 obscures a common quotation indicator.
+连板	lianban	floor	32	1.23 T9 rank 49; existing fallback 8 obscures a common trading term.
+票息	piaoxi	floor	64	New fallback 32 gives T9 rank 43; bounded floor keeps this bond term within 40 candidates.

@@ -1,0 +1,1969 @@
+package com.minime.ime;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.AttributeSet;
+import android.view.MotionEvent;
+import android.view.View;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Keyboard + candidate bar drawn by hand.
+ *
+ * Keys are drawn locally. The optional background is a bounded private bitmap;
+ * no component can pull anything from the network.
+ *
+ * Two layouts are supported and can be switched at runtime:
+ *   26-key QWERTY (full pinyin or English)
+ *   9-key phone pad (digits, ambiguous pinyin decoding in PinyinEngine)
+ */
+public final class KeyboardView extends View {
+
+    public interface Listener {
+        void onChar(char c);
+        /** 9-key tap carrying normalized key-center offset and event timestamp. */
+        default void onT9Tap(char digit, float nx, float ny, long timeMs) { onChar(digit); }
+
+        void onBackspace();
+
+        void onEnter();
+
+        void onSpace();
+
+        void onModeToggle();
+
+        void onLayoutToggle();
+        default void onKeyboardPicker() { onLayoutToggle(); }
+        default void onEnglishKeyboard() { onKeyboardPicker(); }
+        default void onChineseKeyboard() { onKeyboardPicker(); }
+        default void onEmoji() {}
+        default void onHome() {}
+        default void onVault() {}
+        default void onHideKeyboard() {}
+        default void onCompositionSyllable(int index) {}
+
+        void onPage(int page);
+        void onEditing();
+        void onCursorMove(int steps);
+        default void onComposingCursor(int position) {}
+
+        void onCandidate(int index);
+
+        void onClearUserDict();
+
+        /** Long press on a 9-key digit: the user really wants that digit. */
+        void onDigitLongPress(char digit);
+
+        /** Tap a syllable to choose its reading and prefix characters. */
+        void onSyllableTap(int index);
+        default void onReading(String reading) {}
+        default void onReadingToggle() {}
+        default void onReadingReset() {}
+        default void onSideReading(String reading) {}
+
+        /** Tap on the clear mark of the pinyin strip: drop the whole input. */
+        void onClearInput();
+
+        void onSettings();
+
+        void onSegment();
+    }
+
+    private static final int KEY_CHAR = 0;
+    private static final int KEY_BACKSPACE = 1;
+    private static final int KEY_ENTER = 2;
+    private static final int KEY_SPACE = 3;
+    private static final int KEY_MODE = 4;
+    private static final int KEY_PAGE = 5;
+    private static final int KEY_LAYOUT = 6;
+    private static final int KEY_SHIFT = 7;
+    private static final int KEY_SEGMENT = 8;
+    private static final int KEY_EDIT = 9;
+    private static final int KEY_CLEAR = 10;
+    private static final int KEY_ENGLISH = 11, KEY_CHINESE = 12;
+    public static final int PAGE_LETTERS = 0, PAGE_NUMBERS = 1, PAGE_SYMBOLS = 2;
+
+    private static final String[] Q_ROW0 = {"q", "w", "e", "r", "t", "y", "u", "i", "o", "p"};
+    private static final String[] Q_ROW1 = {"a", "s", "d", "f", "g", "h", "j", "k", "l"};
+    private static final List<String> NUMBER_SYMBOLS = java.util.Arrays.asList(
+            ".", "@", "+", "-", "*", "/", ",", ":", "%", "#", "=", "_", "\\", "$", "￥", ";");
+    /** 9-key Chinese left rail: keeps ，。？！ on the first screen, scrollable for more. */
+    private static final List<String> NINE_SYMBOLS = java.util.Arrays.asList(
+            "，", "。", "？", "！",
+            "、", "：", "；", "“",
+            "”", "（", "）", "…",
+            "—", "~", "·", "《",
+            "》", "【", "】", "@",
+            "#", "%", "/", "￥");
+    private static final List<String> SYMBOL_CATEGORIES = java.util.Arrays.asList(
+            "常用", "中文", "英文", "数学", "货币", "序号", "箭头", "特殊");
+    private static final String[] SYMBOL_GROUPS = {
+            ".@,?!:#_-/\\&*+=%()[]{}~$￥",
+            "，。？！、；：“”‘’（）【】《》〈〉「」『』…—",
+            ".,?!:;'\"()[]{}<>_-/\\|~`@#",
+            "+−×÷=≠≈≡<>≤≥±∓√∛∞∑∏∫∂∆∴∵∝",
+            "￥$€£¥₩₽₹¢₫฿₱₴₦₲₡₵₭₮₺₼₸₿¤元",
+            "①②③④⑤⑥⑦⑧⑨⑩⑪⑫ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫ零",
+            "←↑→↓↔↕↖↗↘↙⇐⇑⇒⇓⇔⇕↩↪↶↷➔➜➤➥➦",
+            "°℃℉‰‱§¶©®™✓✗★☆●○■□▲△◆◇♥♪·"
+    };
+    private int symbolCategory;
+    /**
+     * 9-key grid: {main label, small corner badge}. The pinyin letters own the
+     * key face, the digit is only a small badge in the corner.
+     */
+    private static final String[][] NINE_GRID = {
+            {"分词", "长按清空"}, {"abc", "2"}, {"def", "3"},
+            {"ghi", "4"}, {"jkl", "5"}, {"mno", "6"},
+            {"pqrs", "7"}, {"tuv", "8"}, {"wxyz", "9"}
+    };
+
+    private static final class Key {
+        int type;
+        String label;
+        String sub;
+        char ch;
+        RectF rect = new RectF();
+        float weight = 1f;
+    }
+
+    private final Paint keyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint hintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint chipPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint chipBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    private final List<Key> keys = new ArrayList<>();
+    private final List<String> candidates = new ArrayList<>();
+    private final List<RectF> candidateRects = new ArrayList<>();
+    private String[] candidateLabels = new String[0];
+    private float[] candidateWidths = new float[0];
+    private float candidateTotalWidth;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+
+    private Listener listener;
+    private static final class TouchPointer {
+        float x, y;
+        final long downTime;
+        boolean retired;
+        TouchPointer(float x, float y, long downTime) {
+            this.x = x;
+            this.y = y;
+            this.downTime = downTime;
+        }
+    }
+    private final android.util.SparseArray<TouchPointer> touchPointers = new android.util.SparseArray<>();
+    /** Newest unconsumed pointer owns the existing scroll/long-press gesture. */
+    private int gesturePointer = -1;
+    private Key pressedKey;
+    private int pressedCandidate = -1;
+    private String composing = "";
+    private String editText = "";
+    private final List<String> editCells = new ArrayList<>();
+    private byte[] editCellStates = new byte[0];
+    private final List<Integer> compositionBreaks = new ArrayList<>();
+    private int editCursor, pressedCaret = -1;
+    private float editScroll, editMaxScroll;
+    private final Paint editPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private boolean chinese = true;
+    private boolean secure;
+    private boolean nineKey;
+    private int page;
+    private int shift; // 0 lowercase, 1 next letter, 2 caps lock
+    private long lastShift;
+
+    private int[] rowCounts = new int[0];
+
+    private final float density;
+    private final float barHeight;
+    private final float rowHeight;
+    /** Height of each reading row and the raw-key editing row. */
+    private final float stripHeight;
+    private final float toolbarHeight;
+    private final float footerHeight;
+    private final RectF homeRect = new RectF(), clockRect = new RectF();
+    private boolean clockVisible;
+    private int footerPressed = -1;
+    private float footerDownX, footerDownY;
+    private long footerDownTime, lastClockTapTime, lastVaultTapTime, lastVaultLaunchTime;
+    private int clockTapCount, vaultTapCount;
+    private static final long CLOCK_TAP_MAX_DURATION = 250, CLOCK_TAP_MAX_GAP = 400;
+    private static final long VAULT_TAP_MAX_DURATION = 420, VAULT_TAP_MAX_GAP = 650;
+    private static final long SKIN_FRAME_MS = 33L;
+    private final DynamicSkinRenderer dynamicSkin;
+    private final RectF bgArea = new RectF();
+    private boolean sequentialReading;
+    private int confirmedCount;
+    private final Runnable clockTick = new Runnable() {
+        @Override public void run() {
+            invalidate();
+            if (isShown() && clockVisible) handler.postDelayed(this, 60000 - System.currentTimeMillis() % 60000);
+        }
+    };
+    private final Runnable skinTick = new Runnable() {
+        @Override public void run() {
+            if (shouldAnimateSkin()) {
+                invalidate();
+                handler.postDelayed(this, SKIN_FRAME_MS);
+            }
+        }
+    };
+
+    private final List<String> syllables = new ArrayList<>();
+    private final List<RectF> syllableRects = new ArrayList<>();
+    private final RectF clearRect = new RectF();
+    private int pressedSyllable = -1;
+    private boolean pressedClear;
+    private final List<String> readings = new ArrayList<>();
+    private final List<RectF> readingRects = new ArrayList<>();
+    private final RectF readingToggleRect = new RectF();
+    private final RectF readingResetRect = new RectF();
+    private int focusedSyllable = -1, lockedCount, pressedReading = -1;
+    private String selectedReading;
+    private boolean pressedReadingToggle;
+    private boolean pressedReadingReset;
+    private float readingScroll, readingMaxScroll;
+    private final List<String> sideReadings = new ArrayList<>();
+    private final List<RectF> sideRects = new ArrayList<>();
+    private final RectF sideRect = new RectF();
+    private String selectedSide, sideRaw = "";
+    private float sideScroll, sideMaxScroll, downY, lastY;
+    private int pressedSide = -1;
+    private final java.util.Set<String> partialCandidates = new java.util.HashSet<>();
+
+    private Key longPressKey;
+    private boolean longPressFired;
+    private boolean deleteRepeated;
+    private float candidateScroll, candidateMaxScroll, stripScroll, stripMaxScroll;
+    private float downX, lastX;
+    private int scrollArea; // 1 candidates, 2 syllables, 3 readings, 4 sidebar, 5 edit
+    private boolean dragged;
+    private KeyboardTheme theme;
+    private android.graphics.Bitmap backgroundImage;
+    private int backgroundTransparency = 65;
+    private boolean expanded;
+    private int pageStart, pageEnd;
+    private final List<Integer> pageHistory = new ArrayList<>();
+    private final RectF settingsRect = new RectF(), expandRect = new RectF();
+    private final RectF clipboardRect = new RectF(), keyboardRect = new RectF();
+    private final RectF emojiRect = new RectF();
+    private final RectF hideRect = new RectF();
+    private final RectF segmentRect = new RectF();
+    private final RectF previousRect = new RectF(), nextRect = new RectF();
+    private int panelPressed = -1;
+    private float panelDownX, panelDownY;
+
+    private final Runnable digitLongPress = new Runnable() {
+        @Override
+        public void run() {
+            Key k = pressedKey;
+            if (k == null || k != longPressKey) {
+                return;
+            }
+            longPressFired = true;
+            feedback();
+            if (listener != null) {
+                if (k.type == KEY_SEGMENT) listener.onClearInput();
+                else listener.onDigitLongPress(k.ch);
+            }
+            invalidate();
+        }
+    };
+
+    private final Runnable repeatDelete = new Runnable() {
+        @Override
+        public void run() {
+            if (pressedKey != null && pressedKey.type == KEY_BACKSPACE) {
+                deleteRepeated = true;
+                feedback();
+                if (listener != null) {
+                    listener.onBackspace();
+                }
+                handler.postDelayed(this, 70);
+            }
+        }
+    };
+
+    public KeyboardView(Context context) {
+        this(context, null);
+    }
+
+    public KeyboardView(Context context, AttributeSet attrs) {
+        super(context, attrs);
+        density = context.getResources().getDisplayMetrics().density;
+        dynamicSkin = new DynamicSkinRenderer(density);
+        barHeight = 44 * density;
+        rowHeight = 52 * density;
+        stripHeight = 26 * density;
+        toolbarHeight = 44 * density;
+        footerHeight = 44 * density;
+        clockVisible = context.getSharedPreferences("minime", 0).getBoolean("show_clock", true);
+
+        keyPaint.setColor(0xFF3B3F46);
+        barPaint.setColor(0xFF22252A);
+        textPaint.setColor(0xFFF2F3F5);
+        textPaint.setTextSize(20 * density);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        hintPaint.setColor(0xFF8A9099);
+        hintPaint.setTextSize(13 * density);
+        hintPaint.setTextAlign(Paint.Align.LEFT);
+        subPaint.setColor(0xFFAEB5BF);
+        subPaint.setTextSize(11 * density);
+        subPaint.setTextAlign(Paint.Align.RIGHT);
+        chipPaint.setColor(0xFFD8DDE5);
+        chipPaint.setTextSize(16 * density);
+        chipPaint.setTextAlign(Paint.Align.CENTER);
+        chipBgPaint.setColor(0xFF2E3238);
+
+        buildKeys();
+        setTheme(KeyboardTheme.load(context));
+        reloadBackground();
+    }
+
+    public void reloadBackground() {
+        android.graphics.Bitmap old = backgroundImage;
+        backgroundImage = KeyboardBackground.load(getContext());
+        backgroundTransparency = KeyboardBackground.transparency(getContext());
+        dynamicSkin.setSkin(DynamicSkinRenderer.currentId(getContext()));
+        if (old != null) old.recycle();
+        syncSkinLoop();
+        invalidate();
+    }
+
+    private boolean shouldAnimateSkin() {
+        return dynamicSkin.isActive() && isAttachedToWindow()
+                && getVisibility() == VISIBLE && getWindowVisibility() == VISIBLE;
+    }
+
+    private void syncSkinLoop() {
+        if (handler == null) return;
+        handler.removeCallbacks(skinTick);
+        if (shouldAnimateSkin()) {
+            dynamicSkin.resetClock();
+            handler.postDelayed(skinTick, SKIN_FRAME_MS);
+        }
+    }
+
+    public void setTheme(KeyboardTheme value) {
+        theme = value;
+        setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        barPaint.setColor(theme.background);
+        hintPaint.setColor(theme.muted());
+        subPaint.setColor(theme.muted());
+        invalidate();
+    }
+
+    public int floatingHeight() { return Math.round(stripHeight); }
+    public boolean hasFloatingComposition() { return hasEditStrip() && !idle(); }
+    public void setClockVisible(boolean visible) {
+        resetClockTaps();
+        clockVisible = visible;
+        getContext().getSharedPreferences("minime", 0).edit().putBoolean("show_clock", visible).apply();
+        handler.removeCallbacks(clockTick);
+        if (visible && isShown()) handler.post(clockTick);
+        invalidate();
+    }
+    private void feedback() {
+        if (getContext().getSharedPreferences("minime", 0).getBoolean("haptic", false))
+            performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+    }
+    public void setReadingProgress(boolean active, int confirmed) {
+        sequentialReading = active; confirmedCount = confirmed; invalidate();
+    }
+
+    public void setListener(Listener l) {
+        this.listener = l;
+    }
+
+    // ------------------------------------------------------------- key layout
+
+    private Key addKey(int type, String label, String sub, char ch, float weight) {
+        Key k = new Key();
+        k.type = type;
+        k.label = label;
+        k.sub = sub;
+        k.ch = ch;
+        k.weight = weight;
+        keys.add(k);
+        return k;
+    }
+
+    private void buildKeys() {
+        cancelTouch();
+        keys.clear();
+        if (page != PAGE_LETTERS) {
+            buildLiteralPage();
+        } else if (nineKey && chinese) {
+            buildNineKey();
+        } else {
+            buildQwerty();
+        }
+        // Rollover can fire Shift and press the next letter in the same event,
+        // before Android has performed the requested layout.
+        if (getWidth() > 0) layoutKeys(getWidth());
+    }
+
+    private void buildQwerty() {
+        for (String s : Q_ROW0) {
+            addKey(KEY_CHAR, s, null, s.charAt(0), 1f);
+        }
+        for (String s : Q_ROW1) {
+            addKey(KEY_CHAR, s, null, s.charAt(0), 1f);
+        }
+        addKey(chinese ? KEY_SEGMENT : KEY_SHIFT, chinese ? "分词" : shift == 2 ? "⇪" : "⇧",
+                null, '\0', 1.4f);
+        for (String s : new String[]{"z","x","c","v","b","n","m"}) {
+            addKey(KEY_CHAR, s, null, s.charAt(0), 1f);
+        }
+        addKey(KEY_BACKSPACE, "⌫", null, '\0', 1.4f);
+        punctuationRow();
+        bottomRow();
+        rowCounts = new int[]{10, 9, 9, 6, 5};
+        if (!chinese && shift > 0) {
+            for (Key k : keys) if (k.type == KEY_CHAR && k.ch >= 'a' && k.ch <= 'z') {
+                k.ch = Character.toUpperCase(k.ch); k.label = String.valueOf(k.ch);
+            }
+        }
+    }
+
+    private void buildNineKey() {
+        for (String[] g : NINE_GRID) {
+            int type = KEY_CHAR;
+            char ch = 0;
+            if ("分词".equals(g[0])) {
+                type = chinese ? KEY_SEGMENT : KEY_CHAR;
+                ch = '1';
+            } else if (!g[1].isEmpty()) {
+                ch = g[1].charAt(0);
+            } else if (g[0].length() == 1) {
+                ch = g[0].charAt(0);
+            }
+            if ("⌫".equals(g[0])) {
+                type = KEY_BACKSPACE;
+                ch = '\0';
+            }
+            addKey(type, "分词".equals(g[0]) && !chinese ? "1" : g[0],
+                    "分词".equals(g[0]) && !chinese ? null : g[1].isEmpty() ? null : g[1], ch,
+                    "⌫".equals(g[0]) ? 1.3f : 1f);
+        }
+        punctuationRow();
+        addKey(KEY_BACKSPACE, "⌫", null, '\0', 1.3f);
+        bottomRow();
+        rowCounts = new int[]{3, 3, 3, 7, 5};
+    }
+
+    private void punctuationRow() {
+        for (char c : (chinese ? "，。？！" : ",.?!").toCharArray())
+            addKey(KEY_CHAR, String.valueOf(c), null, c, 1);
+        addKey(KEY_EDIT, "剪贴板", null, '\0', 1.4f);
+        addKey(hasStrip() ? KEY_CLEAR : KEY_LAYOUT, hasStrip() ? "重输" : "键盘",
+                null, '\0', 1.4f);
+    }
+
+    private void bottomRow() {
+        addKey(KEY_PAGE, "符", null, (char)PAGE_SYMBOLS, 1.4f);
+        addKey(KEY_PAGE, "123", null, (char)PAGE_NUMBERS, 1.6f);
+        addKey(KEY_SPACE, "空格", null, ' ', 4f);
+        addKey(KEY_MODE, chinese ? "中/英" : "英/中", null, '\0', 1.6f);
+        addKey(KEY_ENTER, "↵", null, '\n', 1.4f);
+    }
+
+    private void buildLiteralPage() {
+        if (page == PAGE_NUMBERS) { buildNumbers(); return; }
+        for (char c : SYMBOL_GROUPS[symbolCategory].toCharArray())
+            addKey(KEY_CHAR, String.valueOf(c), null, c, 1);
+        addKey(KEY_CHINESE, "中文", null, '\0', 1.4f);
+        addKey(KEY_ENGLISH, "英文", null, '\0', 1.4f);
+        addKey(KEY_PAGE, "123", null, (char)PAGE_NUMBERS, 1.4f);
+        addKey(KEY_SPACE, "空格", null, ' ', 4.6f);
+        addKey(KEY_BACKSPACE, "⌫", null, '\0', 1.2f);
+        rowCounts = new int[]{5, 5, 5, 5, 5, 5};
+    }
+
+    private void buildNumbers() {
+        for (char c : "1234567890".toCharArray())
+            addKey(KEY_CHAR, String.valueOf(c), null, c, 1);
+        addKey(KEY_PAGE, "返回", null, (char)PAGE_LETTERS, 1);
+        addKey(KEY_BACKSPACE, "⌫", null, '\0', 1);
+        addKey(KEY_CHINESE, "中文", null, '\0', 2f);
+        addKey(KEY_ENGLISH, "英文", null, '\0', 2f);
+        addKey(KEY_PAGE, "符号", null, (char)PAGE_SYMBOLS, 2f);
+        addKey(KEY_SPACE, "空格", null, ' ', 4f);
+        addKey(KEY_ENTER, "↵", null, '\n', 1);
+        rowCounts = new int[]{3, 3, 3, 3, 5};
+    }
+
+    public void setNineKey(boolean nine) {
+        if (nineKey == nine) {
+            return;
+        }
+        nineKey = nine;
+        sideScroll = 0;
+        sideRects.clear();
+        buildKeys();
+        requestLayout();
+        invalidate();
+    }
+
+    public boolean isNineKey() {
+        return nineKey;
+    }
+
+    public void setPage(int value) {
+        if (page != value) { sideScroll = 0; sideRects.clear(); }
+        page = value;
+        buildKeys();
+        requestLayout();
+        invalidate();
+    }
+
+    private boolean hasStrip() { return nineKey && chinese && page == PAGE_LETTERS; }
+    private boolean hasEditStrip() { return chinese && page == PAGE_LETTERS; }
+    private float editTop() { return 0; }
+    private float candidateTop() { return stripHeight; }
+    private float keyTop() { return stripHeight + toolbarHeight; }
+    private float keyAreaHeight() {
+        return hasStrip() ? 220 * density : page == PAGE_SYMBOLS ? 220 * density + rowHeight
+                : rowHeight * rowCounts.length;
+    }
+    private float footerTop() { return keyTop() + keyAreaHeight(); }
+    private boolean idle() { return composing.isEmpty() && editText.isEmpty() && candidates.isEmpty(); }
+    private float editRight() { return getWidth() - 52 * density; }
+    private float editCellWidth(int index) {
+        int length = editCells.get(index).length();
+        // 18dp monospace glyphs advance about 10.8dp. A 12dp cell leaves
+        // a small readable gap without making a syllable look space-separated.
+        return ((length == 1 ? 12 : 8 * length + 8) + (syllableEnd(index) ? 6 : 0)) * density;
+    }
+    private boolean syllableEnd(int index) {
+        if (compositionBreaks.contains(index + 1)) return true;
+        if (!hasStrip() || index >= editCells.size() - 1) return false;
+        int offset = 0;
+        for (String s : syllables) {
+            offset += s.length();
+            if (index + 1 == offset) return true;
+        }
+        return false;
+    }
+    private float editBoundary(int index) {
+        float x = 16 * density;
+        for (int i = 0; i < index; i++) x += editCellWidth(i);
+        return x;
+    }
+    private boolean inEditStrip(float y) {
+        return hasEditStrip() && !idle() && y >= editTop() && y < editTop() + stripHeight;
+    }
+    private int caretAt(float x) {
+        float target = x + editScroll, left = 16 * density;
+        for (int i = 0; i < editCells.size(); i++) {
+            float width = editCellWidth(i);
+            if (target < left + width / 2) return i;
+            left += width;
+        }
+        return editCells.size();
+    }
+
+    public void setCompositionEditor(String text, int cursor) {
+        text = text == null ? "" : text;
+        List<String> cells = new ArrayList<>();
+        for (int i = 0; i < text.length(); i++) cells.add(text.substring(i, i + 1));
+        setCompositionEditor(cells, cursor);
+    }
+
+    public void setCompositionBreaks(List<Integer> breaks) {
+        compositionBreaks.clear();
+        compositionBreaks.addAll(breaks);
+        invalidate();
+    }
+
+    public void setCompositionEditor(List<String> cells, int cursor) {
+        setCompositionEditor(cells, null, cursor);
+    }
+
+    public void setCompositionEditor(List<String> cells, byte[] states, int cursor) {
+        float oldTop = keyTop();
+        cursor = Math.max(0, Math.min(cells.size(), cursor));
+        byte[] nextStates = (states != null && states.length == cells.size())
+                ? java.util.Arrays.copyOf(states, states.length) : new byte[cells.size()];
+        boolean contentChanged = !editCells.equals(cells);
+        boolean stateChanged = !java.util.Arrays.equals(editCellStates, nextStates);
+        boolean changed = contentChanged || stateChanged || editCursor != cursor;
+        editCells.clear();
+        editCells.addAll(cells);
+        editCellStates = nextStates;
+        StringBuilder text = new StringBuilder();
+        for (String cell : cells) text.append(cell);
+        editText = text.toString();
+        editCursor = cursor;
+        if (contentChanged) {
+            candidateScroll = 0;
+            expanded = false;
+            pageStart = 0;
+            pageHistory.clear();
+        }
+        if (changed) revealEditCursor();
+        if (oldTop != keyTop()) requestLayout();
+        invalidate();
+    }
+
+    private void revealEditCursor() {
+        editMaxScroll = Math.max(0, editBoundary(editCells.size()) + 16 * density - editRight());
+        float caret = editBoundary(editCursor);
+        if (caret - editScroll < 16 * density) editScroll = caret - 16 * density;
+        if (caret - editScroll > editRight() - 16 * density)
+            editScroll = caret - editRight() + 16 * density;
+        editScroll = Math.max(0, Math.min(editMaxScroll, editScroll));
+    }
+
+    // ---------------------------------------------------------------- state
+
+    public void setComposing(String text) {
+        float oldTop = keyTop();
+        composing = text == null ? "" : text;
+        if (oldTop != keyTop()) requestLayout();
+        invalidate();
+    }
+
+    public void setCandidates(List<String> list) {
+        float oldTop = keyTop();
+        if (list == null || !candidates.equals(list)) {
+            candidateScroll = 0;
+            pageStart = 0;
+            pageHistory.clear();
+        }
+        candidates.clear();
+        if (list != null) {
+            candidates.addAll(list);
+        }
+        rebuildCandidateWidths();
+        if (candidates.isEmpty()) expanded = false;
+        if (oldTop != keyTop()) requestLayout();
+        invalidate();
+    }
+
+    private void rebuildCandidateWidths() {
+        int n = candidates.size();
+        candidateLabels = new String[n];
+        candidateWidths = new float[n];
+        float savedSize = textPaint.getTextSize();
+        textPaint.setTextSize(20 * density);
+        float total = 4 * density;
+        for (int i = 0; i < n; i++) {
+            String lbl = candidateLabel(i);
+            candidateLabels[i] = lbl;
+            float w = textPaint.measureText(lbl) + 18 * density;
+            candidateWidths[i] = w;
+            total += w;
+        }
+        candidateTotalWidth = total;
+        textPaint.setTextSize(savedSize);
+    }
+
+    /** Pinyin chips of the editable strip; null or empty hides the chips. */
+    public void setSyllables(List<String> list) {
+        if (list == null || !syllables.equals(list)) stripScroll = 0;
+        syllables.clear();
+        if (list != null) {
+            syllables.addAll(list);
+        }
+        invalidate();
+    }
+
+    public void setReadings(List<String> list, int focus, int locks, String selected) {
+        if (focus != focusedSyllable || list == null || !readings.equals(list)) readingScroll = 0;
+        focusedSyllable = focus;
+        lockedCount = locks;
+        selectedReading = selected;
+        readings.clear();
+        if (list != null) readings.addAll(list);
+        invalidate();
+    }
+
+    public void setSideReadings(List<String> list, String selected, String raw) {
+        if (page == PAGE_LETTERS && !sideRaw.equals(raw)) sideScroll = 0;
+        sideRaw = raw;
+        selectedSide = selected;
+        sideReadings.clear();
+        if (list != null) sideReadings.addAll(list);
+        invalidate();
+    }
+
+    public void setPartialCandidates(java.util.Set<String> words) {
+        partialCandidates.clear();
+        partialCandidates.addAll(words);
+        rebuildCandidateWidths();
+        invalidate();
+    }
+
+    private String candidateLabel(int index) {
+        String word = candidates.get(index);
+        return partialCandidates.contains(word) ? word + "›" : word;
+    }
+
+    private boolean sideShowingReadings() { return page == PAGE_LETTERS && hasStrip() && !sideReadings.isEmpty(); }
+    private boolean sideShowingSymbols() { return page == PAGE_LETTERS && hasStrip() && sideReadings.isEmpty(); }
+    private boolean sideActive() { return page != PAGE_LETTERS || hasStrip(); }
+    private List<String> sideItems() {
+        if (page == PAGE_NUMBERS) return NUMBER_SYMBOLS;
+        if (page == PAGE_SYMBOLS) return SYMBOL_CATEGORIES;
+        return sideReadings.isEmpty() ? NINE_SYMBOLS : sideReadings;
+    }
+
+    public void setChineseMode(boolean zh) {
+        chinese = zh;
+        shift = 0;
+        sideScroll = 0;
+        sideRects.clear();
+        buildKeys();
+        requestLayout();
+        invalidate();
+    }
+
+    public void setSecure(boolean secureInput) {
+        secure = secureInput;
+        invalidate();
+    }
+
+    // -------------------------------------------------------------- drawing
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int width = MeasureSpec.getSize(widthMeasureSpec);
+        int height = Math.round(footerTop() + footerHeight);
+        setMeasuredDimension(width, height);
+        layoutKeys(width);
+    }
+
+    private void layoutKeys(int width) {
+        sideRect.setEmpty();
+        float top = keyTop();
+        int idx = 0;
+        float gap = 2 * density;
+        float side = 3 * density;
+        width -= 2 * side;
+        if (page == PAGE_SYMBOLS) {
+            float left = width * .14f, cell = (width - left) / 5;
+            float symbolRow = 44 * density, block = 5 * symbolRow;
+            int count = SYMBOL_GROUPS[symbolCategory].length();
+            sideRect.set(side, top + gap, side + left - gap, top + block - gap);
+            for (int i = 0; i < count; i++) {
+                float x = side + left + (i % 5) * cell, y = top + (i / 5) * symbolRow;
+                keys.get(i).rect.set(x, y + gap, x + cell - gap, y + symbolRow - gap);
+            }
+            float x = side;
+            for (int i = count; i < keys.size(); i++) {
+                Key k = keys.get(i);
+                float w = width * k.weight / 10;
+                k.rect.set(x, top + block + gap, x + w - gap, top + block + rowHeight - gap);
+                x += w;
+            }
+            return;
+        }
+        if (page == PAGE_NUMBERS) {
+            float left = width * .14f;
+            float cell = (width - left) / 3;
+            for (int i = 0; i < 9; i++) {
+                float x = side + left + (i % 3) * cell, y = top + (i / 3) * rowHeight;
+                keys.get(i).rect.set(x, y + gap, x + cell - gap, y + rowHeight - gap);
+            }
+            for (int i = 0; i < 3; i++) {
+                float x = side + left + i * cell;
+                keys.get(new int[]{10, 9, 11}[i]).rect.set(x, top + 3 * rowHeight + gap,
+                        x + cell - gap, top + 4 * rowHeight - gap);
+            }
+            sideRect.set(side, top + gap, side + left - gap, top + 4 * rowHeight - gap);
+            layoutActionRow(12, 5, side, top + 4 * rowHeight, width);
+            return;
+        }
+        if (hasStrip()) {
+            float left = width * .14f, right = width * .18f;
+            float cell = (width - left - right) / 3;
+            float block = 168 * density;
+            float sideRow = block / 4;
+            for (int i = 0; i < 9; i++) {
+                float x = side + left + (i % 3) * cell;
+                float y = top + (i / 3) * block / 3;
+                keys.get(i).rect.set(x, y + gap, x + cell - gap, y + block / 3 - gap);
+            }
+            for (int i = 0; i < 4; i++)
+                keys.get(9 + i).rect.set(side, top + i * sideRow + gap,
+                        side + left - gap, top + (i + 1) * sideRow - gap);
+            sideRect.set(side, top + gap, side + left - gap, top + block - gap);
+            float x = side + width - right;
+            keys.get(15).rect.set(x, top + gap, side + width - gap, top + 2 * sideRow - gap);
+            keys.get(13).rect.set(x, top + 2 * sideRow + gap, side + width - gap, top + 3 * sideRow - gap);
+            keys.get(14).rect.set(x, top + 3 * sideRow + gap, side + width - gap, top + block - gap);
+            layoutActionRow(16, 5, side, top + block, width);
+            return;
+        }
+        for (int row = 0; row < rowCounts.length; row++) {
+            int n = rowCounts[row];
+            if (row == rowCounts.length - 1) {
+                layoutActionRow(idx, n, side, top, width);
+                break;
+            }
+            float totalWeight = 0;
+            for (int i = 0; i < n; i++) {
+                totalWeight += keys.get(idx + i).weight;
+            }
+            float x = side;
+            for (int i = 0; i < n; i++) {
+                Key k = keys.get(idx + i);
+                float w = width * (k.weight / totalWeight) - gap;
+                k.rect.set(x, top + gap, x + w, top + rowHeight - gap);
+                x += w + gap;
+            }
+            idx += n;
+            top += rowHeight;
+        }
+    }
+
+    /** Every text/number layout shares the same 64 x 48dp main action. */
+    private void layoutActionRow(int first, int count, float side, float top, float width) {
+        float gap = 2 * density, action = 64 * density;
+        float remaining = width - action - gap, weight = 0, x = side;
+        for (int i = 0; i < count - 1; i++) weight += keys.get(first + i).weight;
+        for (int i = 0; i < count - 1; i++) {
+            Key k = keys.get(first + i);
+            float w = remaining * k.weight / weight;
+            k.rect.set(x, top + gap, x + w - gap, top + rowHeight - gap);
+            x += w;
+        }
+        keys.get(first + count - 1).rect.set(side + width - action - gap, top + gap,
+                side + width - gap, top + rowHeight - gap);
+    }
+
+    private static boolean isLatinLabel(String label) {
+        if (label.length() < 2) {
+            return false;
+        }
+        for (int i = 0; i < label.length(); i++) {
+            char c = label.charAt(i);
+            if (c < 'a' || c > 'z') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private String modeHint() {
+        if (secure) {
+            return "安全输入：不学习、不记忆";
+        }
+        if (page == PAGE_NUMBERS) return "左侧滑动选符号 · 空格滑动移光标";
+        if (page == PAGE_SYMBOLS) return "左侧滑动选分类 · 点按输入符号";
+        if (!chinese) {
+            return shift == 2 ? "英文补全 · 大写锁定" : "英文 · 点候选补全，空格保留原文";
+        }
+        if (nineKey) {
+            return "九键拼音 · 长按数字键可输入数字";
+        }
+        return "全拼输入";
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        revealEditCursor();
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        boolean hasDynamic = dynamicSkin.isActive();
+        int fgText = hasDynamic ? 0xFFF2F6FC : theme.text();
+        canvas.drawRect(0, candidateTop(), getWidth(), getHeight(), barPaint);
+        drawCompositionEditor(canvas);
+        float top = candidateTop(), bottom = keyTop();
+        canvas.drawRect(0, top, getWidth(), bottom, barPaint);
+        bgArea.set(0, candidateTop(), getWidth(), getHeight());
+        if (hasDynamic) {
+            dynamicSkin.draw(canvas, bgArea, backgroundTransparency, android.os.SystemClock.uptimeMillis());
+            barPaint.setColor(0xA60B101D);
+            canvas.drawRect(0, top, getWidth(), bottom, barPaint);
+            canvas.drawRect(0, footerTop(), getWidth(), getHeight(), barPaint);
+            barPaint.setColor(theme.background);
+        } else {
+            KeyboardBackground.draw(canvas, backgroundImage, bgArea, backgroundTransparency);
+            if (backgroundImage != null) {
+                barPaint.setAlpha(215);
+                canvas.drawRect(0, top, getWidth(), bottom, barPaint);
+                canvas.drawRect(0, footerTop(), getWidth(), getHeight(), barPaint);
+                barPaint.setAlpha(255);
+            }
+        }
+        settingsRect.setEmpty();
+        clipboardRect.setEmpty();
+        keyboardRect.setEmpty();
+        emojiRect.setEmpty();
+        hideRect.set(getWidth() - 44 * density, top, getWidth(), bottom);
+        expandRect.set(hideRect.left - 42 * density, top, hideRect.left, bottom);
+        if (idle()) {
+            settingsRect.set(0, top, hideRect.left / 4f, bottom);
+            clipboardRect.set(settingsRect.right, top, hideRect.left / 2f, bottom);
+            keyboardRect.set(clipboardRect.right, top, hideRect.left * 3 / 4f, bottom);
+            emojiRect.set(keyboardRect.right, top, hideRect.left, bottom);
+            expandRect.setEmpty();
+        }
+
+        textPaint.setTextSize(20 * density);
+        float x = 4 * density - candidateScroll;
+        float baseline = top + barHeight * 0.62f;
+        canvas.save();
+        canvas.clipRect(0, top, expandRect.left, bottom);
+        if (!candidates.isEmpty() && !expanded) {
+            int n = candidates.size();
+            while (candidateRects.size() < n) candidateRects.add(new RectF());
+            while (candidateRects.size() > n) candidateRects.remove(candidateRects.size() - 1);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            canvas.save();
+            canvas.clipRect(0, top, expandRect.left, bottom);
+            for (int i = 0; i < n; i++) {
+                float w = candidateWidths[i];
+                candidateRects.get(i).set(x, top, x + w, bottom);
+                if (x + w >= 0f && x <= expandRect.left) {
+                    textPaint.setColor(i == 0 ? theme.accent : fgText);
+                    canvas.drawText(candidateLabels[i], x + 9 * density, baseline, textPaint);
+                }
+                x += w;
+            }
+            candidateMaxScroll = Math.max(0, candidateTotalWidth - expandRect.left);
+            canvas.restore();
+            textPaint.setTextAlign(Paint.Align.CENTER);
+        } else {
+            candidateRects.clear();
+            if (expanded) {
+                canvas.drawText("候选词 · 第 " + (pageHistory.size() + 1) + " 页",
+                        48 * density, baseline, hintPaint);
+            } else if (!idle()) {
+                canvas.drawText("继续输入拼音", 12 * density, baseline, hintPaint);
+            }
+        }
+        canvas.restore();
+        textPaint.setColor(fgText);
+        if (idle()) {
+            textPaint.setTextSize(14 * density);
+            float cy = (top + bottom) / 2 - (textPaint.descent() + textPaint.ascent()) / 2;
+            canvas.drawText("⚙ 设置", settingsRect.centerX(), cy, textPaint);
+            canvas.drawText("▣ 剪贴板", clipboardRect.centerX(), cy, textPaint);
+            canvas.drawText("▦ 键盘", keyboardRect.centerX(), cy, textPaint);
+            canvas.drawText("☺ 表情", emojiRect.centerX(), cy, textPaint);
+        } else if (!candidates.isEmpty()) {
+            canvas.drawText(expanded ? "⌃" : "⌄", expandRect.centerX(), baseline, textPaint);
+        }
+        textPaint.setTextSize(24 * density);
+        canvas.drawText("↓", hideRect.centerX(),
+                hideRect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2, textPaint);
+        textPaint.setTextSize(20 * density);
+        drawFooter(canvas);
+        if (expanded) {
+            drawExpanded(canvas);
+            return;
+        }
+
+        syllableRects.clear();
+        readingRects.clear();
+        readingToggleRect.setEmpty();
+        readingResetRect.setEmpty();
+        drawSideReadings(canvas);
+
+        for (Key k : keys) {
+            if (hasStrip() && sideActive() && k.type == KEY_CHAR && "，。？！".indexOf(k.ch) >= 0) continue;
+            boolean pressed = k == pressedKey;
+            int color;
+            if (k.type == KEY_ENTER) {
+                color = theme.accent;
+            } else if (k.type == KEY_CHAR) {
+                color = hasDynamic ? 0xFF151E30 : theme.surface();
+            } else {
+                color = hasDynamic ? 0xFF0E1524 : KeyboardTheme.blend(theme.background, theme.text(), .07f);
+            }
+            if (pressed) color = KeyboardTheme.blend(color, fgText, .18f);
+            keyPaint.setColor(color);
+            if (hasDynamic && k.type != KEY_ENTER) keyPaint.setAlpha(182);
+            else if (backgroundImage != null && k.type != KEY_ENTER) keyPaint.setAlpha(210);
+            if (theme.glass && !hasDynamic) keyPaint.setShader(new android.graphics.LinearGradient(
+                    k.rect.left, k.rect.top, k.rect.right, k.rect.bottom,
+                    KeyboardTheme.blend(color, theme.text(), theme.night ? .06f : .23f), color,
+                    android.graphics.Shader.TileMode.CLAMP));
+            canvas.drawRoundRect(k.rect, 6 * density, 6 * density, keyPaint);
+            keyPaint.setShader(null);
+            keyPaint.setAlpha(255);
+            if (hasDynamic && k.type != KEY_ENTER) {
+                keyPaint.setStyle(Paint.Style.STROKE);
+                keyPaint.setStrokeWidth(density);
+                keyPaint.setColor(0x2AFFFFFF);
+                canvas.drawRoundRect(k.rect, 6 * density, 6 * density, keyPaint);
+                keyPaint.setStyle(Paint.Style.FILL);
+            } else if (theme.glass) {
+                keyPaint.setStyle(Paint.Style.STROKE);
+                keyPaint.setStrokeWidth(density);
+                keyPaint.setColor(theme.night ? 0x3069EFCD : 0x60FFFFFF);
+                canvas.drawRoundRect(k.rect, 6 * density, 6 * density, keyPaint);
+                keyPaint.setStyle(Paint.Style.FILL);
+            }
+
+            textPaint.setColor(k.type == KEY_ENTER ? theme.accentText() : fgText);
+            if (k.type == KEY_ENTER) {
+                float cx = k.rect.centerX(), cy = k.rect.centerY();
+                textPaint.setStyle(Paint.Style.STROKE);
+                textPaint.setStrokeWidth(2 * density);
+                textPaint.setStrokeJoin(Paint.Join.ROUND);
+                android.graphics.Path arrow = new android.graphics.Path();
+                arrow.moveTo(cx + 10 * density, cy - 8 * density);
+                arrow.lineTo(cx + 10 * density, cy + 2 * density);
+                arrow.lineTo(cx - 10 * density, cy + 2 * density);
+                arrow.moveTo(cx - 4 * density, cy - 4 * density);
+                arrow.lineTo(cx - 10 * density, cy + 2 * density);
+                arrow.lineTo(cx - 4 * density, cy + 8 * density);
+                canvas.drawPath(arrow, textPaint);
+                textPaint.setStyle(Paint.Style.FILL);
+                continue;
+            }
+            String label = k.label;
+            float size;
+            if ((k.type == KEY_BACKSPACE && (hasStrip() || page == PAGE_NUMBERS))
+                    || (k.type == KEY_ENTER && page == PAGE_NUMBERS)) {
+                size = 28 * density;
+            } else if (isLatinLabel(label)) {
+                // 9-key letter groups are the main content of the key
+                size = (label.length() >= 4 ? 18 : 20) * density;
+            } else if (k.type == KEY_CHAR && label.length() == 1
+                    && (label.charAt(0) < 128 || label.charAt(0) > 0xFF00)) {
+                size = 21 * density;
+            } else if (label.length() <= 2) {
+                size = 15 * density;
+            } else {
+                size = 12 * density;
+            }
+            textPaint.setTextSize(size);
+            float cy = (k.rect.top + k.rect.bottom) / 2 - (textPaint.descent() + textPaint.ascent()) / 2;
+            float cx = (k.rect.left + k.rect.right) / 2;
+            canvas.drawText(label, cx, cy, textPaint);
+            if (k.sub != null) {
+                canvas.drawText(k.sub, k.rect.right - 6 * density, k.rect.top + 15 * density, subPaint);
+            }
+        }
+        textPaint.setTextSize(20 * density);
+    }
+
+    private void drawFooter(Canvas canvas) {
+        float top = footerTop();
+        homeRect.set(4 * density, top, 52 * density, getHeight());
+        clockRect.set(getWidth() - 104 * density, top, getWidth() - 4 * density, getHeight());
+        Paint p = chipPaint;
+        p.setColor(dynamicSkin.isActive() ? 0xFFAAB8CC : theme.muted()); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f * density);
+        canvas.drawCircle(homeRect.centerX(), homeRect.centerY(), 9 * density, p);
+        p.setStyle(Paint.Style.FILL); p.setTextSize(14 * density);
+        canvas.drawText("i", homeRect.centerX(), homeRect.centerY() + 5 * density, p);
+        if (clockVisible) {
+            p.setTextSize(13 * density);
+            canvas.drawText(android.text.format.DateFormat.getTimeFormat(getContext()).format(new java.util.Date()),
+                    clockRect.centerX(), clockRect.centerY() + 4 * density, p);
+        }
+    }
+
+    /** Editable pinyin strip: one chip per syllable plus a clear mark. */
+    private void drawStrip(Canvas canvas) {
+        syllableRects.clear();
+        clearRect.setEmpty();
+        if (!hasStrip()) {
+            return;
+        }
+        float top = barHeight;
+        float bottom = barHeight + stripHeight;
+        chipBgPaint.setColor(theme.background);
+        canvas.drawRect(0, top, getWidth(), bottom, chipBgPaint);
+
+        if (syllables.isEmpty()) {
+            chipPaint.setColor(theme.muted());
+            chipPaint.setTextSize(13 * density);
+            chipPaint.setTextAlign(Paint.Align.LEFT);
+            canvas.drawText("点拼音换读音、选字 · 长按分词清空", 12 * density, top + stripHeight * 0.62f, chipPaint);
+            chipPaint.setTextSize(16 * density);
+            chipPaint.setTextAlign(Paint.Align.CENTER);
+            return;
+        }
+
+        float padding = 14 * density;
+        float gap = 8 * density;
+        float chipTop = top + 2 * density;
+        float chipBottom = bottom - 2 * density;
+        float reserved = 0;
+        float x = 10 * density - stripScroll;
+        canvas.save();
+        canvas.clipRect(0, top, getWidth() - reserved, bottom);
+        for (int i = 0; i < syllables.size(); i++) {
+            String text = syllables.get(i) + " ▾";
+            float w = chipPaint.measureText(text) + padding * 2;
+            RectF r = new RectF(x, chipTop, x + w, chipBottom);
+            chipBgPaint.setColor(i == focusedSyllable ? theme.accent : theme.surface());
+            canvas.drawRoundRect(r, 5 * density, 5 * density, chipBgPaint);
+            chipPaint.setColor(i == focusedSyllable ? theme.accentText()
+                    : i < lockedCount ? theme.accent : theme.text());
+            float cy = (chipTop + chipBottom) / 2 - (chipPaint.descent() + chipPaint.ascent()) / 2;
+            canvas.drawText(text, x + w / 2, cy, chipPaint);
+            syllableRects.add(r);
+            x += w + gap;
+        }
+        stripMaxScroll = Math.max(0, x + stripScroll - (getWidth() - reserved));
+        canvas.restore();
+
+    }
+
+    private void drawReadings(Canvas canvas) {
+        readingRects.clear();
+        readingToggleRect.setEmpty();
+        readingResetRect.setEmpty();
+        if (!hasStrip()) return;
+        float top = barHeight + stripHeight, bottom = top + stripHeight;
+        readingToggleRect.set(0, top, 58 * density, bottom);
+        chipPaint.setTextSize(14 * density);
+        chipPaint.setColor(theme.accent);
+        canvas.drawText(focusedSyllable < 0 && selectedSide == null ? "选字" : "整句", readingToggleRect.centerX(),
+                top + stripHeight * .63f, chipPaint);
+        float edge = getWidth();
+        if (lockedCount > 0 || selectedSide != null) {
+            readingResetRect.set(edge - 48 * density, top, edge, bottom);
+            edge = readingResetRect.left;
+            canvas.drawText("自动", readingResetRect.centerX(), top + stripHeight * .63f, chipPaint);
+        }
+        canvas.save();
+        canvas.clipRect(readingToggleRect.right, top, edge, bottom);
+        if (readings.isEmpty()) {
+            chipPaint.setTextAlign(Paint.Align.LEFT);
+            chipPaint.setColor(theme.muted());
+            canvas.drawText(selectedSide != null ? "单字 · " + selectedSide + " · 选后继续"
+                    : focusedSyllable < 0 ? (lockedCount > 0 ? "已选读音 · 点自动重新匹配"
+                    : sideShowingReadings() ? "左侧滑动选音 · › 先选前段" : "输入时左侧显示拼音选项") : "继续输入以补全音节",
+                    readingToggleRect.right + 4 * density, top + stripHeight * .63f, chipPaint);
+            chipPaint.setTextAlign(Paint.Align.CENTER);
+        }
+        float x = readingToggleRect.right - readingScroll;
+        for (String reading : readings) {
+            float w = Math.max(48 * density, chipPaint.measureText(reading) + 24 * density);
+            RectF r = new RectF(x, top + 2 * density, x + w - 4 * density, bottom - 2 * density);
+            boolean selected = reading.equals(selectedReading);
+            chipBgPaint.setColor(selected ? KeyboardTheme.blend(theme.background, theme.accent, .2f) : theme.surface());
+            canvas.drawRoundRect(r, 5 * density, 5 * density, chipBgPaint);
+            chipPaint.setColor(selected ? theme.accent : theme.text());
+            canvas.drawText(reading, r.centerX(), r.centerY() - (chipPaint.descent() + chipPaint.ascent()) / 2, chipPaint);
+            readingRects.add(r);
+            x += w;
+        }
+        readingMaxScroll = Math.max(0, x + readingScroll - edge);
+        canvas.restore();
+        chipPaint.setTextSize(16 * density);
+    }
+
+    private void drawSideReadings(Canvas canvas) {
+        sideRects.clear();
+        if (!sideActive()) return;
+        boolean hasDynamic = dynamicSkin.isActive();
+        int surfaceColor = hasDynamic ? 0xFF151E30 : theme.surface();
+        int textColor = hasDynamic ? 0xFFF2F6FC : theme.text();
+        List<String> items = sideItems();
+        keyPaint.setColor(surfaceColor);
+        if (hasDynamic) keyPaint.setAlpha(182);
+        else if (backgroundImage != null) keyPaint.setAlpha(210);
+        canvas.drawRoundRect(sideRect, 6 * density, 6 * density, keyPaint);
+        keyPaint.setAlpha(255);
+        if (hasDynamic || theme.glass) {
+            keyPaint.setStyle(Paint.Style.STROKE);
+            keyPaint.setStrokeWidth(density);
+            keyPaint.setColor(hasDynamic ? 0x2AFFFFFF : (theme.night ? 0x3069EFCD : 0x60FFFFFF));
+            canvas.drawRoundRect(sideRect, 6 * density, 6 * density, keyPaint);
+            keyPaint.setStyle(Paint.Style.FILL);
+        }
+        float cell = sideRect.height() / 4;
+        sideMaxScroll = Math.max(0, items.size() * cell - sideRect.height());
+        sideScroll = Math.max(0, Math.min(sideScroll, sideMaxScroll));
+        canvas.save();
+        canvas.clipRect(sideRect);
+        int dividerColor = KeyboardTheme.blend(surfaceColor, textColor, .12f);
+        for (int i = 0; i < items.size(); i++) {
+            String reading = items.get(i);
+            float top = sideRect.top + i * cell - sideScroll;
+            RectF r = new RectF(sideRect.left, top, sideRect.right, top + cell);
+            sideRects.add(r);
+            if (r.bottom <= sideRect.top || r.top >= sideRect.bottom) continue;
+            if (i > 0) {
+                keyPaint.setColor(dividerColor);
+                canvas.drawRect(sideRect.left + 8 * density, top,
+                        sideRect.right - 8 * density, top + density, keyPaint);
+            }
+            boolean selected = page == PAGE_SYMBOLS ? i == symbolCategory
+                    : sideShowingReadings() && reading.equals(selectedSide);
+            if (selected || i == pressedSide) {
+                keyPaint.setColor(KeyboardTheme.blend(surfaceColor, theme.accent, .28f));
+                canvas.drawRoundRect(r, 5 * density, 5 * density, keyPaint);
+            }
+            float labelSize = (page == PAGE_NUMBERS || sideShowingSymbols() ? 21 : 16) * density;
+            chipPaint.setTextSize(labelSize);
+            float measured = chipPaint.measureText(reading);
+            if (measured > sideRect.width() - 6 * density)
+                chipPaint.setTextSize(labelSize * (sideRect.width() - 6 * density) / measured);
+            chipPaint.setColor(selected ? theme.accent : textColor);
+            canvas.drawText(reading, r.centerX(),
+                    r.centerY() - (chipPaint.descent() + chipPaint.ascent()) / 2, chipPaint);
+        }
+        if (sideMaxScroll > 0) {
+            float thumb = Math.max(18 * density, sideRect.height() * 4f / items.size());
+            float y = sideRect.top + (sideRect.height() - thumb) * sideScroll / sideMaxScroll;
+            keyPaint.setColor(theme.muted());
+            canvas.drawRoundRect(new RectF(sideRect.right - 2.5f * density, y + 2 * density,
+                    sideRect.right - 0.5f * density, y + thumb - 2 * density), density, density, keyPaint);
+        }
+        canvas.restore();
+        chipPaint.setTextSize(16 * density);
+    }
+
+    private int sideAt(float x, float y) {
+        if (!sideActive() || !sideRect.contains(x, y)) return -1;
+        for (int i = 0; i < sideRects.size(); i++) if (sideRects.get(i).contains(x, y)) return i;
+        return -1;
+    }
+
+    private int readingAt(float x, float y) {
+        if (x < readingToggleRect.right || readingResetRect.contains(x, y)) return -1;
+        for (int i = 0; i < readingRects.size(); i++)
+            if (readingRects.get(i).contains(x, y)) return i;
+        return -1;
+    }
+
+    private int syllableAt(float x, float y) {
+        if (y < barHeight || y > barHeight + stripHeight) {
+            return -1;
+        }
+        for (int i = 0; i < syllableRects.size(); i++) {
+            if (syllableRects.get(i).contains(x, y)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private boolean inClearMark(float x, float y) {
+        return y >= barHeight && y <= barHeight + stripHeight
+                && !clearRect.isEmpty() && clearRect.contains(x, y);
+    }
+
+    /** Five fixed rows; words wrap, and pages retain original candidate indices. */
+    private void drawExpanded(Canvas canvas) {
+        for (int i = 0; i < candidates.size(); i++) candidateRects.add(new RectF());
+        float footer = 40 * density;
+        float height = (footerTop() - keyTop() - footer) / 5;
+        float x = 4 * density;
+        int row = 0;
+        textPaint.setTextSize(19 * density);
+        pageEnd = pageStart;
+        for (int i = pageStart; i < candidates.size(); i++) {
+            String word = candidateLabel(i);
+            float width = Math.min(getWidth() - 8 * density,
+                    Math.max(58 * density, textPaint.measureText(word) + 24 * density));
+            if (x + width > getWidth() - 4 * density && x > 4 * density) {
+                row++;
+                x = 4 * density;
+            }
+            if (row >= 5) break;
+            RectF r = candidateRects.get(i);
+            r.set(x, keyTop() + row * height + 2 * density, x + width,
+                    keyTop() + (row + 1) * height - 2 * density);
+            keyPaint.setColor(theme.surface());
+            canvas.drawRoundRect(r, 5 * density, 5 * density, keyPaint);
+            textPaint.setColor(i == 0 ? theme.accent : theme.text());
+            // Very long phrases are clipped to their own cell, never neighbours.
+            canvas.save();
+            canvas.clipRect(r);
+            String label = android.text.TextUtils.ellipsize(word,
+                    new android.text.TextPaint(textPaint), r.width() - 12 * density,
+                    android.text.TextUtils.TruncateAt.END).toString();
+            canvas.drawText(label, r.centerX(),
+                    r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2, textPaint);
+            canvas.restore();
+            x += width + 4 * density;
+            pageEnd = i + 1;
+        }
+        previousRect.set(0, footerTop() - footer, getWidth() / 2f, footerTop());
+        nextRect.set(getWidth() / 2f, footerTop() - footer, getWidth(), footerTop());
+        textPaint.setTextSize(15 * density);
+        textPaint.setColor(pageHistory.isEmpty() ? theme.muted() : theme.text());
+        canvas.drawText("‹ 上一页", previousRect.centerX(), previousRect.centerY() + 5 * density, textPaint);
+        textPaint.setColor(pageEnd == candidates.size() ? theme.muted() : theme.text());
+        canvas.drawText("下一页 ›", nextRect.centerX(), nextRect.centerY() + 5 * density, textPaint);
+        textPaint.setTextSize(20 * density);
+    }
+
+    private int panelAt(float x, float y) {
+        if (hideRect.contains(x, y)) return -11;
+        if (emojiRect.contains(x, y)) return -10;
+        if (clipboardRect.contains(x, y)) return -7;
+        if (keyboardRect.contains(x, y)) return -8;
+        if (segmentRect.contains(x, y)) return -9;
+        if (settingsRect.contains(x, y)) return -2;
+        if (expandRect.contains(x, y)) return -3;
+        if (expanded) {
+            if (previousRect.contains(x, y)) return -4;
+            if (nextRect.contains(x, y)) return -5;
+            for (int i = 0; i < candidateRects.size(); i++) {
+                if (candidateRects.get(i).contains(x, y)) return i;
+            }
+        }
+        return -6;
+    }
+
+    private boolean panelTouch(MotionEvent e) {
+        float x = e.getX(), y = e.getY();
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            cancelTouch();
+            panelPressed = panelAt(x, y);
+            panelDownX = x; panelDownY = y;
+        } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+            if (Math.abs(x - panelDownX) > 8 * density || Math.abs(y - panelDownY) > 8 * density) {
+                panelPressed = -6;
+            }
+        } else if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+            panelPressed = -1;
+        } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+            int action = panelPressed;
+            panelPressed = -1;
+            if (action != panelAt(x, y)) return true;
+            if (action != -6) feedback();
+            if (action == -2 && listener != null) listener.onSettings();
+            else if (action == -7 && listener != null) listener.onEditing();
+            else if (action == -8 && listener != null) listener.onKeyboardPicker();
+            else if (action == -9 && listener != null) {
+                if (selectedSide != null || focusedSyllable >= 0 || sequentialReading) listener.onReadingToggle();
+                else listener.onSegment();
+            }
+            else if (action == -10 && listener != null) listener.onEmoji();
+            else if (action == -11 && listener != null) listener.onHideKeyboard();
+            else if (action == -3 && !candidates.isEmpty()) expanded = !expanded;
+            else if (action == -3 && listener != null) listener.onEditing();
+            else if (action == -4 && !pageHistory.isEmpty()) {
+                pageStart = pageHistory.remove(pageHistory.size() - 1);
+            } else if (action == -5 && pageEnd < candidates.size()) {
+                pageHistory.add(pageStart); pageStart = pageEnd;
+            } else if (action >= 0 && listener != null) {
+                expanded = false; listener.onCandidate(action);
+            }
+            invalidate();
+        }
+        return true;
+    }
+
+    // --------------------------------------------------------------- touch
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (footerPressed >= 0 || (action == MotionEvent.ACTION_DOWN && event.getY() >= footerTop()))
+            return footerTouch(event);
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_CANCEL) {
+            resetClockTaps();
+            resetVaultTaps();
+        }
+        if (action == MotionEvent.ACTION_CANCEL) {
+            cancelPointers();
+            return true;
+        }
+        if (action == MotionEvent.ACTION_DOWN) cancelPointers();
+        int index = event.getActionIndex(), id = event.getPointerId(index);
+        // IDs remain stable when the framework reorders pointer indexes.
+        for (int i = 0; i < event.getPointerCount(); i++) {
+            TouchPointer p = touchPointers.get(event.getPointerId(i));
+            if (p != null) { p.x = event.getX(i); p.y = event.getY(i); }
+        }
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+            TouchPointer next = new TouchPointer(event.getX(index), event.getY(index), event.getEventTime());
+            touchPointers.put(id, next);
+            if (action == MotionEvent.ACTION_POINTER_DOWN) {
+                // Extra fingers on candidate bars/panels are not extra clicks.
+                // Keep the current gesture and consume this pointer's lifetime.
+                if (expanded || panelPressed != -1 || keyAt(next.x, next.y) == null) {
+                    next.retired = true;
+                    return true;
+                }
+                TouchPointer previous = touchPointers.get(gesturePointer);
+                if (previous != null && !previous.retired) {
+                    dispatchPointer(event, MotionEvent.ACTION_MOVE, previous);
+                    boolean keyTap = pressedKey != null && !dragged;
+                    // The ordinary UP path knows whether a long press/repeat
+                    // already consumed this key. Never synthesize another tap.
+                    dispatchPointer(event, keyTap ? MotionEvent.ACTION_UP : MotionEvent.ACTION_CANCEL, previous);
+                    previous.retired = true;
+                }
+                // A key callback may detach this view or open an overlay.
+                // Do not start another key behind that new UI.
+                if (touchPointers.get(id) != next || getVisibility() != View.VISIBLE) {
+                    next.retired = true;
+                    gesturePointer = -1;
+                    cancelTouch();
+                    return true;
+                }
+            }
+            gesturePointer = id;
+            return dispatchPointer(event, MotionEvent.ACTION_DOWN, next);
+        }
+        TouchPointer owner = touchPointers.get(gesturePointer);
+        if (action == MotionEvent.ACTION_MOVE) {
+            if (owner != null && !owner.retired)
+                dispatchPointer(event, MotionEvent.ACTION_MOVE, owner);
+            return true;
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+            TouchPointer released = touchPointers.get(id);
+            if (id == gesturePointer && released != null && !released.retired) {
+                dispatchPointer(event, MotionEvent.ACTION_UP, released);
+                gesturePointer = -1;
+            }
+            touchPointers.remove(id);
+            if (action == MotionEvent.ACTION_UP) cancelPointers();
+            return true;
+        }
+        return true;
+    }
+
+    private boolean dispatchPointer(MotionEvent source, int action, TouchPointer pointer) {
+        MotionEvent single = MotionEvent.obtain(pointer.downTime, source.getEventTime(),
+                action, pointer.x, pointer.y, source.getMetaState());
+        try { return singlePointerTouch(single); }
+        finally { single.recycle(); }
+    }
+
+    private void cancelPointers() {
+        touchPointers.clear();
+        gesturePointer = -1;
+        panelPressed = -1;
+        cancelTouch();
+        invalidate();
+    }
+
+    private void drawCompositionEditor(Canvas canvas) {
+        segmentRect.setEmpty();
+        if (!hasEditStrip() || idle()) return;
+        float top = editTop(), bottom = top + stripHeight;
+        canvas.drawRoundRect(new RectF(4 * density, top, getWidth() - 4 * density, bottom + 5 * density),
+                7 * density, 7 * density, barPaint);
+        editPaint.setTextAlign(Paint.Align.CENTER);
+        editPaint.setTypeface(android.graphics.Typeface.MONOSPACE);
+        editPaint.setTextSize(18 * density);
+        editPaint.setColor(theme.text());
+        if (editText.isEmpty()) return;
+        segmentRect.set(editRight(), top, getWidth(), bottom);
+        editPaint.setTypeface(android.graphics.Typeface.DEFAULT);
+        editPaint.setTextSize(14 * density);
+        editPaint.setColor(theme.accent);
+        canvas.drawText(selectedSide == null && focusedSyllable < 0 && !sequentialReading ? "分词" : "整词", segmentRect.centerX(),
+                top + stripHeight / 2 - (editPaint.ascent() + editPaint.descent()) / 2, editPaint);
+        editPaint.setColor(theme.text());
+        canvas.save();
+        canvas.clipRect(0, top, editRight(), bottom);
+        int normalColor = dynamicSkin.isActive() ? 0xFFF2F6FC : theme.text();
+        int partialColor = (normalColor & 0x00FFFFFF) | 0x9E000000;
+        int warnColor = (theme.night || dynamicSkin.isActive()) ? 0xFFF59E0B : 0xFFD97706;
+        float start = 16 * density - editScroll;
+        for (int i = 0; i < editCells.size(); i++) {
+            byte st = i < editCellStates.length ? editCellStates[i] : Syllables.CELL_NORMAL;
+            editPaint.setColor(st == Syllables.CELL_WARN ? warnColor
+                    : st == Syllables.CELL_PARTIAL ? partialColor : normalColor);
+            editPaint.setTypeface(editCells.get(i).length() == 1
+                    ? android.graphics.Typeface.MONOSPACE : android.graphics.Typeface.DEFAULT);
+            editPaint.setTextSize((editCells.get(i).length() == 1 ? 18 : 12) * density);
+            float width = editCellWidth(i);
+            float glyphWidth = width - (syllableEnd(i) ? 6 * density : 0);
+            canvas.drawText(editCells.get(i), start + glyphWidth / 2,
+                    top + stripHeight / 2 - (editPaint.ascent() + editPaint.descent()) / 2, editPaint);
+            if (st == Syllables.CELL_WARN) {
+                canvas.drawRect(start + density, bottom - 3.5f * density,
+                        start + glyphWidth - density, bottom - 2f * density, editPaint);
+            }
+            if (syllableEnd(i)) {
+                editPaint.setColor(partialColor);
+                editPaint.setTextSize(13 * density);
+                canvas.drawText("’", start + glyphWidth + 3 * density,
+                        top + stripHeight / 2 - (editPaint.ascent() + editPaint.descent()) / 2, editPaint);
+            }
+            start += width;
+        }
+        int offset = 0;
+        editPaint.setColor(theme.accent);
+        for (int i = 0; i < Math.min(confirmedCount, syllables.size()); i++) {
+            int end = Math.min(editCells.size(), offset + syllables.get(i).length());
+            canvas.drawRect(editBoundary(offset) - editScroll + density, bottom - 3 * density,
+                    editBoundary(end) - editScroll - (end < editCells.size() ? 5 : 1) * density,
+                    bottom - 2 * density, editPaint);
+            offset = end;
+        }
+        editPaint.setColor(theme.accent);
+        float caret = editBoundary(editCursor) - editScroll;
+        canvas.drawRect(caret - density, top + 4 * density, caret + density,
+                bottom - 4 * density, editPaint);
+        canvas.restore();
+    }
+
+    private boolean singlePointerTouch(MotionEvent event) {
+        float x = event.getX();
+        float y = event.getY();
+        if (expanded || panelPressed != -1 || (event.getActionMasked() == MotionEvent.ACTION_DOWN
+                && panelAt(x, y) != -6)) {
+            return panelTouch(event);
+        }
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN: {
+                cancelTouch();
+                downX = lastX = x;
+                downY = lastY = y;
+                dragged = false;
+                if (y >= candidateTop() && y < keyTop()) {
+                    scrollArea = 1;
+                    pressedCandidate = candidateAt(x);
+                    invalidate();
+                    return true;
+                }
+                if (inEditStrip(y)) {
+                    scrollArea = 5;
+                    pressedCaret = editText.isEmpty() ? -1 : caretAt(x);
+                    return true;
+                }
+                if (sideActive() && sideRect.contains(x, y)) {
+                    scrollArea = 4;
+                    pressedSide = sideAt(x, y);
+                    invalidate();
+                    return true;
+                }
+                pressedKey = keyAt(x, y);
+                longPressKey = null;
+                longPressFired = false;
+                if (pressedKey != null) {
+                    invalidate();
+                    if (pressedKey.type == KEY_BACKSPACE) {
+                        handler.postDelayed(repeatDelete, 420);
+                    } else if (pressedKey.type == KEY_SEGMENT || (hasStrip() && pressedKey.type == KEY_CHAR
+                            && Character.isDigit(pressedKey.ch))) {
+                        longPressKey = pressedKey;
+                        handler.postDelayed(digitLongPress, 380);
+                    }
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_MOVE: {
+                if (pressedKey != null && pressedKey.type == KEY_SPACE) {
+                    if (y < pressedKey.rect.top - 6 * density || y > pressedKey.rect.bottom + 6 * density) {
+                        cancelTouch();
+                        return true;
+                    }
+                    int steps = (int)((x - lastX) / (16 * density));
+                    if (steps != 0) {
+                        dragged = true;
+                        lastX += steps * 16 * density;
+                        if (listener != null) listener.onCursorMove(steps);
+                    }
+                    return true;
+                }
+                if (scrollArea != 0) {
+                    if (Math.abs(x - downX) > 6 * density || Math.abs(y - downY) > 6 * density) dragged = true;
+                    if (dragged) {
+                        float dx = lastX - x;
+                        if (scrollArea == 5) {
+                            editScroll = Math.max(0, Math.min(editMaxScroll, editScroll + dx));
+                        } else if (scrollArea == 4) {
+                            sideScroll = Math.max(0, Math.min(sideMaxScroll, sideScroll + lastY - y));
+                        } else if (scrollArea == 1) {
+                            candidateScroll = Math.max(0, Math.min(candidateMaxScroll, candidateScroll + dx));
+                        } else if (scrollArea == 2) {
+                            stripScroll = Math.max(0, Math.min(stripMaxScroll, stripScroll + dx));
+                        } else {
+                            readingScroll = Math.max(0, Math.min(readingMaxScroll, readingScroll + dx));
+                        }
+                        pressedCandidate = pressedSyllable = -1;
+                        pressedReading = -1;
+                        pressedSide = -1;
+                        pressedCaret = -1;
+                        pressedReadingToggle = false;
+                        pressedReadingReset = false;
+                        pressedClear = false;
+                        invalidate();
+                    }
+                    lastX = x;
+                    lastY = y;
+                    return true;
+                }
+                if (pressedKey != null && !retainedKey(pressedKey, x, y)) {
+                    pressedKey = null;
+                    handler.removeCallbacks(repeatDelete);
+                    handler.removeCallbacks(digitLongPress);
+                    invalidate();
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_UP: {
+                handler.removeCallbacks(repeatDelete);
+                handler.removeCallbacks(digitLongPress);
+                if (dragged) {
+                    cancelTouch();
+                    invalidate();
+                    return true;
+                }
+                scrollArea = 0;
+                if (pressedCaret >= 0) {
+                    int position = pressedCaret;
+                    pressedCaret = -1;
+                    if (listener != null && inEditStrip(y) && caretAt(x) == position) {
+                        feedback();
+                        if (sequentialReading) {
+                            int offset = 0, index = 0;
+                            while (index < syllables.size() - 1 && offset + syllables.get(index).length() <= position)
+                                offset += syllables.get(index++).length();
+                            listener.onCompositionSyllable(index);
+                        } else listener.onComposingCursor(position);
+                    }
+                    return true;
+                }
+                if (pressedSide >= 0) {
+                    int idx = pressedSide;
+                    pressedSide = -1;
+                    if (listener != null && sideAt(x, y) == idx && idx < sideItems().size()) {
+                        feedback();
+                        if (page == PAGE_NUMBERS) listener.onChar(NUMBER_SYMBOLS.get(idx).charAt(0));
+                        else if (page == PAGE_SYMBOLS) {
+                            symbolCategory = idx;
+                            buildKeys(); requestLayout();
+                        } else if (sideShowingReadings()) {
+                            listener.onSideReading(sideReadings.get(idx));
+                        } else {
+                            listener.onChar(NINE_SYMBOLS.get(idx).charAt(0));
+                        }
+                    }
+                    invalidate();
+                    return true;
+                }
+                if (pressedReadingReset) {
+                    pressedReadingReset = false;
+                    if (listener != null && readingResetRect.contains(x, y)) listener.onReadingReset();
+                    return true;
+                }
+                if (pressedReadingToggle) {
+                    pressedReadingToggle = false;
+                    if (listener != null && readingToggleRect.contains(x, y)) listener.onReadingToggle();
+                    return true;
+                }
+                if (pressedReading >= 0) {
+                    int idx = pressedReading;
+                    pressedReading = -1;
+                    if (listener != null && readingAt(x, y) == idx && idx < readings.size())
+                        listener.onReading(readings.get(idx));
+                    return true;
+                }
+                if (pressedClear) {
+                    pressedClear = false;
+                    pressedSyllable = -1;
+                    invalidate();
+                    if (listener != null && inClearMark(x, y)) {
+                        listener.onClearInput();
+                    }
+                    return true;
+                }
+                if (pressedSyllable >= 0) {
+                    int idx = pressedSyllable;
+                    pressedSyllable = -1;
+                    invalidate();
+                    if (listener != null && idx < syllables.size() && syllableAt(x, y) == idx) {
+                        listener.onSyllableTap(idx);
+                    }
+                    return true;
+                }
+                if (pressedCandidate >= 0) {
+                    int idx = pressedCandidate;
+                    pressedCandidate = -1;
+                    if (listener != null && idx < candidates.size() && y >= candidateTop()
+                            && y < keyTop() && candidateAt(x) == idx) {
+                        feedback();
+                        listener.onCandidate(idx);
+                    }
+                    invalidate();
+                    return true;
+                }
+                Key k = pressedKey;
+                boolean consumedByLongPress = longPressFired;
+                pressedKey = null;
+                longPressKey = null;
+                longPressFired = false;
+                if (k != null && retainedKey(k, x, y) && !consumedByLongPress
+                        && !(k.type == KEY_BACKSPACE && deleteRepeated)) {
+                    if (k.type == KEY_CHAR && nineKey && chinese && page == PAGE_LETTERS
+                            && k.ch >= '2' && k.ch <= '9' && listener != null) {
+                        feedback();
+                        float nx = (x - k.rect.centerX()) / Math.max(1f, k.rect.width());
+                        float ny = (y - k.rect.centerY()) / Math.max(1f, k.rect.height());
+                        listener.onT9Tap(k.ch, nx, ny, event.getDownTime());
+                    } else {
+                        fire(k);
+                    }
+                }
+                invalidate();
+                return true;
+            }
+            case MotionEvent.ACTION_CANCEL: {
+                cancelTouch();
+                invalidate();
+                return true;
+            }
+            default:
+                return super.onTouchEvent(event);
+        }
+    }
+
+    private void cancelTouch() {
+        handler.removeCallbacks(repeatDelete);
+        handler.removeCallbacks(digitLongPress);
+        pressedKey = longPressKey = null;
+        pressedCandidate = pressedSyllable = -1;
+        pressedReading = -1;
+        pressedSide = -1;
+        pressedCaret = -1;
+        pressedReadingToggle = false;
+        pressedReadingReset = false;
+        pressedClear = longPressFired = deleteRepeated = dragged = false;
+        scrollArea = 0;
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        cancelPointers();
+        handler.removeCallbacks(clockTick);
+        handler.removeCallbacks(skinTick);
+        dynamicSkin.release();
+        resetClockTaps();
+        resetVaultTaps();
+        footerPressed = -1;
+        super.onDetachedFromWindow();
+    }
+
+    @Override protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (handler == null) return;
+        handler.removeCallbacks(clockTick);
+        if (visibility == VISIBLE) {
+            if (clockVisible) handler.post(clockTick);
+        } else { resetClockTaps(); resetVaultTaps(); footerPressed = -1; }
+        syncSkinLoop();
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        handler.removeCallbacks(clockTick);
+        if (clockVisible) handler.post(clockTick);
+        syncSkinLoop();
+    }
+
+    @Override protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (handler == null) return;
+        handler.removeCallbacks(clockTick);
+        if (visibility == VISIBLE) {
+            if (clockVisible) handler.post(clockTick);
+        } else {
+            resetClockTaps();
+            resetVaultTaps();
+            footerPressed = -1;
+            cancelPointers();
+        }
+        syncSkinLoop();
+    }
+
+    /** Right-bottom clock zone in 9-key mode (or whole footer after home in full-pinyin mode). */
+    private boolean inClockTouchArea(float x, float y) {
+        float left = nineKey ? Math.max(52 * density, getWidth() - 104 * density) : 52 * density;
+        return x >= left && x < getWidth() && y >= footerTop() && y < getHeight();
+    }
+
+    /** Middle-bottom blank zone in 9-key mode: >= 5 rapid taps open the encrypted vault. */
+    private boolean inVaultTouchArea(float x, float y) {
+        if (!nineKey) return false;
+        float right = Math.max(52 * density, getWidth() - 104 * density);
+        return x >= 52 * density && x < right && y >= footerTop() && y < getHeight();
+    }
+
+    private void resetClockTaps() {
+        clockTapCount = 0; lastClockTapTime = 0;
+    }
+
+    private void resetVaultTaps() {
+        vaultTapCount = 0; lastVaultTapTime = 0;
+    }
+
+    private boolean footerTouch(MotionEvent e) {
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            cancelPointers();
+            footerDownX = e.getX(); footerDownY = e.getY();
+            footerPressed = homeRect.contains(e.getX(), e.getY()) ? 0
+                    : inClockTouchArea(e.getX(), e.getY()) ? 1
+                    : inVaultTouchArea(e.getX(), e.getY()) ? 3 : 2;
+            footerDownTime = e.getEventTime();
+            if (footerPressed != 1 || footerDownTime - lastClockTapTime > CLOCK_TAP_MAX_GAP)
+                resetClockTaps();
+            if (footerPressed != 3 || footerDownTime - lastVaultTapTime > VAULT_TAP_MAX_GAP)
+                resetVaultTaps();
+        } else if (action == MotionEvent.ACTION_MOVE) {
+            float slop = (footerPressed == 1 || footerPressed == 3) ? Math.max(18 * density,
+                    2 * android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop()) : 8 * density;
+            if (Math.abs(e.getX() - footerDownX) > slop || Math.abs(e.getY() - footerDownY) > slop
+                    || (footerPressed == 1 && !inClockTouchArea(e.getX(), e.getY()))
+                    || (footerPressed == 3 && !inVaultTouchArea(e.getX(), e.getY()))) {
+                resetClockTaps(); resetVaultTaps(); footerPressed = 2;
+            }
+        } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            // Consume the rest of this multi-touch gesture; no orphan UP may
+            // count as a tap or type into the editor.
+            resetClockTaps(); resetVaultTaps(); footerPressed = 2;
+        } else if (action == MotionEvent.ACTION_CANCEL) {
+            resetClockTaps(); resetVaultTaps(); footerPressed = -1;
+        } else if (action == MotionEvent.ACTION_UP) {
+            float slop = Math.max(18 * density,
+                    2 * android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop());
+            boolean visible = getVisibility() == VISIBLE
+                    && (!isAttachedToWindow() || getWindowVisibility() == VISIBLE);
+            if (footerPressed == 1 && visible && inClockTouchArea(e.getX(), e.getY())
+                    && Math.abs(e.getX() - footerDownX) <= slop && Math.abs(e.getY() - footerDownY) <= slop
+                    && e.getEventTime() - footerDownTime >= 0
+                    && e.getEventTime() - footerDownTime <= CLOCK_TAP_MAX_DURATION) {
+                lastClockTapTime = e.getEventTime();
+                if (++clockTapCount == 3) {
+                    setClockVisible(!clockVisible);
+                    feedback();
+                }
+            } else {
+                resetClockTaps();
+            }
+            if (footerPressed == 3 && visible && inVaultTouchArea(e.getX(), e.getY())
+                    && Math.abs(e.getX() - footerDownX) <= slop && Math.abs(e.getY() - footerDownY) <= slop
+                    && e.getEventTime() - footerDownTime >= 0
+                    && e.getEventTime() - footerDownTime <= VAULT_TAP_MAX_DURATION) {
+                long now = e.getEventTime();
+                lastVaultTapTime = now;
+                if (++vaultTapCount >= 5 && now - lastVaultLaunchTime > 1200) {
+                    resetVaultTaps();
+                    lastVaultLaunchTime = now;
+                    feedback();
+                    if (listener != null) listener.onVault();
+                }
+            } else {
+                resetVaultTaps();
+            }
+            if (footerPressed == 0 && visible
+                    && homeRect.contains(e.getX(), e.getY()) && listener != null) {
+                feedback(); listener.onHome();
+            }
+            footerPressed = -1;
+        }
+        return true;
+    }
+
+    private void fire(Key k) {
+        if (listener == null) {
+            return;
+        }
+        feedback();
+        switch (k.type) {
+            case KEY_CHAR:
+                listener.onChar(k.ch);
+                if (!chinese && shift == 1 && Character.isLetter(k.ch)) {
+                    shift = 0; buildKeys(); requestLayout();
+                }
+                break;
+            case KEY_BACKSPACE:
+                listener.onBackspace();
+                break;
+            case KEY_ENTER:
+                listener.onEnter();
+                break;
+            case KEY_SPACE:
+                listener.onSpace();
+                break;
+            case KEY_MODE:
+                listener.onModeToggle();
+                break;
+            case KEY_LAYOUT:
+                listener.onKeyboardPicker();
+                break;
+            case KEY_CLEAR:
+                listener.onClearInput();
+                break;
+            case KEY_ENGLISH:
+                listener.onEnglishKeyboard();
+                break;
+            case KEY_CHINESE:
+                listener.onChineseKeyboard();
+                break;
+            case KEY_SHIFT:
+                long now = android.os.SystemClock.uptimeMillis();
+                shift = shift == 2 ? 0 : shift == 1 && now - lastShift < 400 ? 2 : shift == 0 ? 1 : 0;
+                lastShift = now;
+                buildKeys(); requestLayout();
+                break;
+            case KEY_PAGE:
+                listener.onPage(k.ch);
+                break;
+            case KEY_EDIT:
+                listener.onEditing();
+                break;
+            case KEY_SEGMENT:
+                listener.onSegment();
+                break;
+            default:
+                break;
+        }
+    }
+
+    private Key keyAt(float x, float y) {
+        if (x < 0 || x >= getWidth() || y < keyTop() || y >= getHeight()) return null;
+        if (sideActive() && sideRect.contains(x, y)) return null;
+        Key nearest = null;
+        float distance = 6 * density;
+        for (Key k : keys) {
+            if (hasStrip() && sideActive() && k.type == KEY_CHAR && "，。？！".indexOf(k.ch) >= 0) continue;
+            if (k.rect.contains(x, y)) {
+                return k;
+            }
+            float dx = Math.max(k.rect.left - x, Math.max(0, x - k.rect.right));
+            float dy = Math.max(k.rect.top - y, Math.max(0, y - k.rect.bottom));
+            float d = (float)Math.hypot(dx, dy);
+            if (d < distance) { distance = d; nearest = k; }
+        }
+        return nearest;
+    }
+
+    private boolean retainedKey(Key key, float x, float y) {
+        if (keyAt(x, y) == key) return true;
+        if (key.type != KEY_CHAR && key.type != KEY_SPACE) return false;
+        if (x < 0 || x >= getWidth() || y < keyTop() || y >= getHeight()
+                || (sideActive() && sideRect.contains(x, y))) return false;
+        Key target = keyAt(x, y);
+        if (target != null && target.type != KEY_CHAR && target.type != KEY_SPACE) return false;
+        float tolerance = Math.min(6 * density, key.rect.width() * .22f);
+        RectF bounds = new RectF(key.rect);
+        bounds.inset(-tolerance, -tolerance);
+        return bounds.contains(x, y);
+    }
+
+    private int candidateAt(float x) {
+        if (x < 0 || x >= expandRect.left) return -1;
+        for (int i = 0; i < candidateRects.size(); i++) {
+            RectF r = candidateRects.get(i);
+            if (x >= r.left && x <= r.right) {
+                return i;
+            }
+        }
+        return -1;
+    }
+}

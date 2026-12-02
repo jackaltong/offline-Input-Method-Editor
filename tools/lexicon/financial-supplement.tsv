@@ -1,0 +1,3 @@
+# Maintained financial vocabulary. Weight 32 is an editorial fallback, not corpus frequency.
+# word	pinyin	fallback_weight
+市销率	shixiaolv	32

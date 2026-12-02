@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全问题
+    url: https://github.com/jackaltong/offline-Input-Method-Editor/security/advisories/new
+    about: 隐私泄漏、保险箱绕过等安全缺陷请私下报告，不要公开提交。
+  - name: 使用说明
+    url: https://github.com/jackaltong/offline-Input-Method-Editor/blob/main/docs/USAGE.md
+    about: 先查看完整操作说明，确认不是用法问题。

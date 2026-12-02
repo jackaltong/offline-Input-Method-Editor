@@ -1,0 +1,19 @@
+{
+  "version": "1.34.0",
+  "versionCode": 47,
+  "package": "com.minime.ime",
+  "minSdk": 21,
+  "targetSdk": 34,
+  "apk": "MiniIME-1.34.0.apk",
+  "sizeBytes": 15415653,
+  "sha256": "5a1738ca47ad90086f29ebedbc3d143bf92a188c6f76c7728e28c208df28e08e",
+  "releasedAt": "2026-12-02",
+  "signingCertSha256": "abfa7394808185f50302e91c96cc1c219a96239a70f339bceb9b40e9c738b029",
+  "notes": "docs/iterations/ITERATION-1.34.0.md",
+  "highlights": [
+    "修复音节点选后整词候选被单字挤占（changjing → 肠镜、xiangfan → 襄樊）",
+    "扩充医疗、历史地名与民生词表，重建 dict.bin 至 890,852 条记录",
+    "重绘发光圣诞树动态皮肤",
+    "15 组引擎测试全部通过"
+  ]
+}

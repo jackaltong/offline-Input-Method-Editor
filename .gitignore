@@ -1,0 +1,25 @@
+# 构建产物
+/build/
+*.apk
+!releases/**/*.apk
+*.apk.idsig
+
+# 编译中间文件
+*.class
+__pycache__/
+*.py[cod]
+.gradle/
+
+# 本地数据
+userdict.tsv
+
+# 签名密钥：绝不提交
+tools/minime.keystore
+*.keystore
+*.jks
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

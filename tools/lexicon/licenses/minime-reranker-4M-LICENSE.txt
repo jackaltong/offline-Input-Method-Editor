@@ -1,0 +1,39 @@
+Model: MiniIME 4M Offline Neural Reranker (app/src/main/assets/reranker-4m.safetensors)
+Format: chinese-ime-lm v1 (INT8 per-row quantized, 6x192, 4 heads, vocab=8192, ctx=64)
+Artifact SHA-256: d8f5fe325dee1fe132185788a7ee94bc0c16bb2565624537893d69c663c1d002
+Artifact Size: 4,494,344 bytes
+Training Metadata: training_steps=1720, validation_loss=4.115200
+Generated / Verified: 2026-12-02 UTC+08:00
+
+Model Weights License:
+- Apache-2.0 (subject to upstream dataset compliance terms noted below).
+- Replaces previous upstream msime/pinyin-ime-reranker-4M weights.
+- Zero LCCC (thu-coai/CDial-GPT) or other research-only / non-commercial corpora used.
+
+Training Data Sources & Attribution:
+1. SkyPile-150B (8 selected shards, 24,000,021 cleaned chars; shard SHA-256 listed in
+   minime-reranker-4M-provenance.json):
+   - Source: https://huggingface.co/datasets/Skywork/SkyPile-150B
+   - License: Skywork Community License (commercial use supported without separate
+     application; requires compliance with applicable laws, third-party IPR, and
+     online-service security compliance obligations where applicable).
+2. Self-authored synthetic IME / finance / daily-chat short sentences (1,138,084 chars):
+   - Project-authored original templates; no third-party copyrighted text.
+3. Stage-3 domain tuning with MiniIME project lexicon (tools/lexicon/*.tsv):
+   - Note: confirm exact files consumed before closed-source commercial redistribution
+     (THUOCL/phrase/pypinyin are MIT; wordfreq.tsv derives from CC-BY-SA 4.0 sources
+     documented in tools/lexicon/licenses/wordfreq-NOTICE.md, which permits commercial
+     use with attribution and ShareAlike on derivative datasets).
+
+Evaluation Contamination Prevention:
+- 33 test sentences and contexts from NeuralRerankerTest.java and RerankerBench.java
+  were blocklisted prior to bin packing (0 hits in packed train/val bins).
+
+Excluded Corpora:
+- thu-coai/CDial-GPT / LCCC (research-only)
+- BAAI/CCI3-HQ (gated), HuggingFaceFW/fineweb-2 (not sampled in this run),
+  m-a-p/COIG-CQIA (incomplete upstream license card).
+
+Disclaimer: This notice is an engineering compliance record, not legal advice.
+Review Skywork Community License terms with legal counsel prior to commercial
+app-store release.

@@ -1,0 +1,289 @@
+{
+  "repository": "https://github.com/bedlate/cn-corpus",
+  "revision": "3b4b7dd98307324082850619bedea15709a5ece6",
+  "upstream_as_stated_by_readme": "http://www.aihanyu.org/cncorpus/Resources.aspx",
+  "license": "No explicit license in pinned repository; reference provided by user; no open license asserted",
+  "source_sha256": {
+    "现代汉语语料库词频表.xls": "63def93c7681840b699e8ad8b946b5070020ba69e98a06ab4025224f20ccb50e",
+    "现代汉语语料库字频表.xls": "9bd5a97c013793c6a1b7501243939259564e0a6816e1de83a4918d14137b9aea"
+  },
+  "baseline_sha256": "b97ee59fc21fa5655fa8eab01602ab209efea7aedcbefd1b0408ac1556548006",
+  "baseline_version": "1.17.1",
+  "scope": "Modern corpus only; sheet states 20 million characters, word count >50, character count >5; not mobile chat statistics",
+  "reading_method": "pypinyin 0.55.0 contextual reading, corroborated against existing word/pinyin pairs",
+  "frequency_method": "For baseline weights <32 only, floor=max(1,round(percent*1e6*0.25)); existing stronger estimates preserved",
+  "minority_method": "Known readings with >=50 supporting word occurrences, dominant >=500, ratio<0.2; cap=max(1,round(max baseline character weight * max(0.01,ratio))); unsupported readings unchanged",
+  "accepted_rows": {
+    "现代汉语语料库词频表.xls": 14533,
+    "现代汉语语料库字频表.xls": 5643
+  },
+  "floor_pairs": 1795,
+  "cap_pairs": 33,
+  "reading_evidence": [
+    {
+      "character": "了",
+      "reading": "liao",
+      "support_count": 3901,
+      "dominant_count": 143219,
+      "old_weight": 1380384,
+      "cap": 37599
+    },
+    {
+      "character": "亲",
+      "reading": "qing",
+      "support_count": 58,
+      "dominant_count": 7377,
+      "old_weight": 5370,
+      "cap": 54
+    },
+    {
+      "character": "仔",
+      "reading": "zai",
+      "support_count": 72,
+      "dominant_count": 721,
+      "old_weight": 1259,
+      "cap": 126
+    },
+    {
+      "character": "会",
+      "reading": "kuai",
+      "support_count": 382,
+      "dominant_count": 52432,
+      "old_weight": 301995,
+      "cap": 3020
+    },
+    {
+      "character": "传",
+      "reading": "zhuan",
+      "support_count": 59,
+      "dominant_count": 9360,
+      "old_weight": 10233,
+      "cap": 102
+    },
+    {
+      "character": "便",
+      "reading": "pian",
+      "support_count": 242,
+      "dominant_count": 10690,
+      "old_weight": 33884,
+      "cap": 767
+    },
+    {
+      "character": "参",
+      "reading": "shen",
+      "support_count": 68,
+      "dominant_count": 5230,
+      "old_weight": 4074,
+      "cap": 53
+    },
+    {
+      "character": "和",
+      "reading": "huo",
+      "support_count": 68,
+      "dominant_count": 87515,
+      "old_weight": 724436,
+      "cap": 7244
+    },
+    {
+      "character": "差",
+      "reading": "chai",
+      "support_count": 71,
+      "dominant_count": 4587,
+      "old_weight": 8710,
+      "cap": 135
+    },
+    {
+      "character": "强",
+      "reading": "jiang",
+      "support_count": 79,
+      "dominant_count": 11900,
+      "old_weight": 15488,
+      "cap": 155
+    },
+    {
+      "character": "得",
+      "reading": "dei",
+      "support_count": 171,
+      "dominant_count": 43251,
+      "old_weight": 109648,
+      "cap": 1096
+    },
+    {
+      "character": "恶",
+      "reading": "wu",
+      "support_count": 213,
+      "dominant_count": 1436,
+      "old_weight": 2754,
+      "cap": 408
+    },
+    {
+      "character": "扎",
+      "reading": "za",
+      "support_count": 64,
+      "dominant_count": 896,
+      "old_weight": 2692,
+      "cap": 192
+    },
+    {
+      "character": "提",
+      "reading": "di",
+      "support_count": 54,
+      "dominant_count": 16487,
+      "old_weight": 13804,
+      "cap": 138
+    },
+    {
+      "character": "模",
+      "reading": "mu",
+      "support_count": 321,
+      "dominant_count": 3846,
+      "old_weight": 1175,
+      "cap": 98
+    },
+    {
+      "character": "没",
+      "reading": "mo",
+      "support_count": 370,
+      "dominant_count": 26063,
+      "old_weight": 117490,
+      "cap": 1668
+    },
+    {
+      "character": "率",
+      "reading": "shuai",
+      "support_count": 521,
+      "dominant_count": 3668,
+      "old_weight": 6607,
+      "cap": 938
+    },
+    {
+      "character": "的",
+      "reading": "di",
+      "support_count": 3516,
+      "dominant_count": 755417,
+      "old_weight": 6165950,
+      "cap": 61660
+    },
+    {
+      "character": "省",
+      "reading": "xing",
+      "support_count": 71,
+      "dominant_count": 2883,
+      "old_weight": 28840,
+      "cap": 710
+    },
+    {
+      "character": "着",
+      "reading": "zhao",
+      "support_count": 845,
+      "dominant_count": 51980,
+      "old_weight": 165959,
+      "cap": 2698
+    },
+    {
+      "character": "着",
+      "reading": "zhuo",
+      "support_count": 1259,
+      "dominant_count": 51980,
+      "old_weight": 165959,
+      "cap": 4020
+    },
+    {
+      "character": "称",
+      "reading": "chen",
+      "support_count": 548,
+      "dominant_count": 6129,
+      "old_weight": 32359,
+      "cap": 2893
+    },
+    {
+      "character": "给",
+      "reading": "ji",
+      "support_count": 1297,
+      "dominant_count": 14503,
+      "old_weight": 151356,
+      "cap": 13536
+    },
+    {
+      "character": "膀",
+      "reading": "pang",
+      "support_count": 77,
+      "dominant_count": 663,
+      "old_weight": 50,
+      "cap": 6
+    },
+    {
+      "character": "色",
+      "reading": "shai",
+      "support_count": 92,
+      "dominant_count": 10432,
+      "old_weight": 5754,
+      "cap": 58
+    },
+    {
+      "character": "落",
+      "reading": "la",
+      "support_count": 197,
+      "dominant_count": 4777,
+      "old_weight": 3311,
+      "cap": 137
+    },
+    {
+      "character": "行",
+      "reading": "hang",
+      "support_count": 2089,
+      "dominant_count": 32265,
+      "old_weight": 26915,
+      "cap": 1743
+    },
+    {
+      "character": "觉",
+      "reading": "jiao",
+      "support_count": 347,
+      "dominant_count": 8548,
+      "old_weight": 1950,
+      "cap": 79
+    },
+    {
+      "character": "角",
+      "reading": "jue",
+      "support_count": 647,
+      "dominant_count": 3960,
+      "old_weight": 2754,
+      "cap": 450
+    },
+    {
+      "character": "还",
+      "reading": "huan",
+      "support_count": 627,
+      "dominant_count": 34465,
+      "old_weight": 239883,
+      "cap": 4364
+    },
+    {
+      "character": "都",
+      "reading": "du",
+      "support_count": 1695,
+      "dominant_count": 34642,
+      "old_weight": 389045,
+      "cap": 19036
+    },
+    {
+      "character": "重",
+      "reading": "chong",
+      "support_count": 2693,
+      "dominant_count": 20666,
+      "old_weight": 12882,
+      "cap": 1679
+    },
+    {
+      "character": "降",
+      "reading": "xiang",
+      "support_count": 202,
+      "dominant_count": 3280,
+      "old_weight": 3981,
+      "cap": 245
+    }
+  ],
+  "output_sha256": "700441876968200f602a93c5d4113885f8a412c3a387f3f2ec17336fb6ef12bc"
+}

@@ -1,0 +1,227 @@
+MiniIME — license and third party notices
+=========================================
+
+Application code
+----------------
+Copyright 2026 MiniIME contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+Application code (c) 2026, written for this project. No third-party input method
+engine code is included. Dictionary sources, including the user-provided
+references added in 1.11.0 through 1.13.0, are described separately below and
+keep their own licenses.
+
+The full license text is in LICENSE.
+
+Bundled data
+------------
+The maintained financial-supplement.tsv added in 1.23.0 contains the requested
+term 市销率 / shixiaolv. Its fallback weight 32 is an editorial ranking value,
+not a measured corpus frequency. Existing dictionary weights are unchanged.
+
+In 1.24.0 financial-vocabulary.tsv expands the reviewed acceptance set to 388
+financial input terms. Missing pairs use bundled wordfreq values or editorial
+fallback 32. Explicit low ranking floors and a reviewed pronunciation correction
+are maintained separately. These are not measured user frequencies; definitions
+or third-party input-method dictionaries are not copied. Scope, references and
+review notes: tools/lexicon/financial-sources.md.
+
+The independent stocks.tsv supplement added in 1.20.0 derives security names
+from SSE, SZSE, BSE official market information and HKEX public lists dated
+2026-11-20. Source URLs, scope, archived files and checksums are documented in
+tools/lexicon/stocks. Names, simplified forms and pinyin input aliases are
+included; original source rights remain with their respective providers.
+No open-data license is asserted for these exchange source materials.
+OpenCC (opencc-python-reimplemented 0.1.7, Apache-2.0) is used at build time
+for traditional-to-simplified conversion; no OpenCC runtime is in the APK.
+
+app/src/main/assets/dict.bin is a *derived compilation* built by tools/build_dict.py
+from the sources below and the maintained phrase supplements. It is not a verbatim copy of any of them: entries were
+merged, re-keyed to pinyin, de-duplicated, sorted and annotated with a frequency
+value. The open-data compilation through 1.10.0 is distributed under CC BY-SA
+4.0. The user-provided additions in items 9 and 10 carry their original provenance;
+this notice does not assign an open-source license to the supplied reference.
+
+Ranking reference added in 1.17.2
+-------------------------------
+bedlate/cn-corpus, https://github.com/bedlate/cn-corpus
+Pinned revision: 3b4b7dd98307324082850619bedea15709a5ece6.
+The repository credits http://www.aihanyu.org/cncorpus/Resources.aspx
+and its spreadsheets credit www.cncorpus.org. The modern word and character
+frequency sheets state a 20-million-character corpus; the word sheet lists
+counts >50 and the character sheet counts >5. Ancient Chinese is not used.
+No explicit license was found in the pinned repository; this user-provided
+reference is not labeled as MIT, CC-BY-SA, or another open-data license.
+Changes: conservative frequency floors for weak existing entries and inferred
+minority-pronunciation caps, using contextual pypinyin 0.55.0 readings corroborated
+against the existing dictionary. Inferred pronunciation weights and the separate
+editorial conversation floors are ranking parameters, not measured corpus counts.
+Full URLs, source hashes, methods, and evidence: tools/lexicon/cn-corpus-ranking.json.
+The original spreadsheets are not bundled in the APK.
+
+1. CC-CEDICT
+   https://www.mdbg.net/chinese/dictionary?page=cc-cedict
+   License: Creative Commons Attribution-ShareAlike 4.0 International
+            https://creativecommons.org/licenses/by-sa/4.0/legalcode
+   Used for: word -> pinyin readings
+   Changes: converted to UTF-8 lowercase pinyin, "u:" mapped to "v", merged with
+            the sources below, subset of entries kept by frequency.
+
+2. mozillazg/phrase-pinyin-data
+   https://github.com/mozillazg/phrase-pinyin-data
+   License: MIT
+   Used for: additional word -> pinyin readings
+   Changes: split into word/reading pairs, used to derive per-character readings
+            observed inside real words.
+
+3. mozillazg/pinyin-data
+   https://github.com/mozillazg/pinyin-data
+   License: MIT
+   Used for: single character readings
+   Changes: first reading per character kept as the default, remaining readings
+            kept as alternatives; character order preserved.
+
+4. fxsjy/jieba
+   https://github.com/fxsjy/jieba
+   License: MIT
+   Used for: legacy fallback weights for words not covered by source 8.
+
+5. THUOCL — Tsinghua Open Chinese Lexicon
+   https://github.com/thunlp/THUOCL
+   Copyright (c) 2018 THUNLP
+   License: MIT (full notice: tools/lexicon/licenses/THUOCL-LICENSE.txt)
+   Citation: Shiyi Han, Yuhui Zhang, Yunshan Ma, Cunchao Tu, Zhipeng Guo,
+             Zhiyuan Liu, Maosong Sun. THUOCL: Tsinghua Open Chinese Lexicon. 2016.
+   Used for: IT, finance, idioms, place names, medicine, food, law, cars, animals.
+   Changes: Chinese-only terms filtered, pinyin added, document frequencies
+            transformed into conservative editorial ranking weights, deduplicated.
+
+6. modood/Administrative-divisions-of-China
+   https://github.com/modood/Administrative-divisions-of-China
+   License: WTFPL version 2 (full notice: tools/lexicon/licenses/admin-LICENSE.txt)
+   Used for: province, prefecture and county names from the 2023 snapshot.
+   Changes: geographic names only; codes discarded; selected short names added;
+            pinyin and editorial ranking weights added. Not a current registry.
+
+7. mozillazg/python-pinyin (pypinyin 0.55.0)
+   https://github.com/mozillazg/python-pinyin
+   License: MIT (full notice: tools/lexicon/licenses/pypinyin-LICENSE.txt)
+   Used only during dictionary generation: context-aware fallback readings for
+   terms absent from phrase-pinyin-data. Not bundled as Android executable code.
+   Changes: tone-less pinyin, u-umlaut represented by v, reviewed readings applied.
+
+8. wordfreq 3.1.1 — Copyright 2022 Robyn Speer
+   https://github.com/rspeer/wordfreq
+   https://pypi.org/project/wordfreq/3.1.1/
+   Data license: Creative Commons Attribution-ShareAlike 4.0 International
+                https://creativecommons.org/licenses/by-sa/4.0/legalcode
+   Used for: Chinese zh/large estimates for 218,426 base dictionary words and
+             4,884 additional words from the user reference in 1.11.0, and
+             25,344 new-word reading records in 1.12.0. Version 1.13.0 also uses
+             English en/large estimates and zh/large estimates for the small
+             English and mixed-text completion supplements.
+   Changes: intersected with our vocabulary, multiplied by 100,000,000, rounded
+            and floored at 1; replaces legacy weights for covered words.
+            This is not reading frequency. Extra readings of existing words
+            added in 1.12.0 instead use a conservative cap (see item 10).
+   Data is a multi-source snapshot through approximately 2021, not live IME
+   selection statistics. Uncovered words retain legacy/editorial weights.
+   Credit: Robyn Speer; OpenSubtitles; SUBTLEX authors Marc Brysbaert et al.,
+   including Qing Cai and Marc Brysbaert (2010), SUBTLEX-CH:
+   https://doi.org/10.1371/journal.pone.0010729
+   SUBTLEX is freely available data:
+   http://crr.ugent.be/programs-data/subtitle-frequencies
+   The complete upstream attribution is in tools/lexicon/licenses/wordfreq-NOTICE.md.
+   The wordfreq Python library is used only at build time, not shipped as code.
+   Provenance and SHA-256 digests: tools/lexicon/wordfreq.json.
+
+9. User-provided reference: 五笔86词库.csv
+   Source SHA-256:
+   13a37b0d8f06c67ebf7629e78501a87d3fda6433c14de032704ab13352fdc78a
+   The CSV names assets/raw/sgim_gd_wb86.bin as its source; it does not state
+   a redistribution license. No independent license attribution is inferred.
+   Used for: 26,403 distinct word/character strings absent from the 1.10.0 base.
+   Changes: deduplicated by exact text, pinyin added with pypinyin 0.55.0 and
+   reviewed input spellings; Wubi codes and unconfirmed raw scores discarded.
+   Existing word readings and weights are unchanged. Four entries without
+   resolved pinyin are excluded and recorded in the import audit.
+   Weights: direct wordfreq estimates where available; otherwise a conservative
+   fallback of 8, explicitly not corpus frequency.
+   Generated supplement/provenance: tools/lexicon/user-reference.tsv and .json.
+
+10. User-provided reference: 主拼音词组库.csv
+    Source SHA-256:
+    252c889a774b1af9d6f8b62ef117cc7be50548f403a66424b056586ff045a3fc
+    No redistribution license supplied; no open-data license is inferred.
+    Used for: 369,569 distinct words absent from the 1.11.0 dictionary,
+    represented by 378,517 readings; 2,582 extra readings of 2,549 existing words.
+    Changes: exact word + normalized-pinyin deduplication; source readings kept,
+    lue/nue normalized to lve/nve; 7,885 mixed/unsupported entries excluded.
+    Existing word/reading/weight triples are unchanged. Original scores ignored.
+    New words use exact wordfreq 3.1.1 estimates where covered, otherwise 8.
+    Extra readings of existing words use min(8, baseline maximum word weight).
+    These capped/fallback weights are not measured corpus frequencies.
+    Source readings are not all independently reviewed.
+    Generated supplement/provenance: tools/lexicon/pinyin-reference.tsv and .json.
+    Version 1.13.0 additionally imports the 1,167 previously excluded Han-mixed
+    words and 5,460 case-deduplicated English words validated by source 11.
+    English seeds "a" and "I" are maintained project additions.
+    Mixed input preserves source Han pinyin and literal letters; decimal
+    digits are converted to digit-by-digit Mandarin names for keyboard entry.
+    Generated assets: app/src/main/assets/mixed.tsv and english.tsv.
+    Provenance: tools/lexicon/language-supplements.json.
+
+11. SCOWL-derived Hunspell en_US spelling dictionary 2020.12.07 [5ef55f9]
+    https://github.com/LibreOffice/dictionaries/tree/master/en
+    https://wordlist.sourceforge.net/
+    Used at generation time to validate lowercase English spellings with
+    spylls 0.1.7 (MIT). Proper names/abbreviations not accepted in lowercase
+    are excluded; this is a conservative American-English spelling subset.
+    The full upstream attribution and permissions are reproduced in
+    tools/lexicon/licenses/SCOWL-en_US-README.txt and bundled in the APK.
+    The spelling inputs are retained under tools/lexicon/english-spelling;
+    they are not bundled as runtime assets. Source hashes are in the manifest.
+
+Expansion sources are pinned to commits with URLs and SHA-256 digests in
+tools/lexicon/sources.json. Full MIT notices for the refreshed phrase-pinyin-data
+and pypinyin sources are retained in tools/lexicon/licenses/.
+tools/lexicon/common-scenes.txt and readings.tsv are maintained project data;
+their numeric weights are editorial choices, not measured corpus frequency.
+
+MIT license (applies to sources 2, 3 and 4)
+-------------------------------------------
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in the
+Software without restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Build key
+---------
+Release builds are signed with a project key that is not distributed in this
+repository; keep it private and reuse it for every release so installed users
+can upgrade in place. tools/build_apk.sh generates a throwaway development key
+(password: minime123) only when no key is present, and that key must not be
+used for anything that needs to be trusted.

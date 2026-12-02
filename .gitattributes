@@ -1,0 +1,17 @@
+# 默认按文本处理，检出时统一 LF
+* text=auto eol=lf
+
+# 二进制资产
+*.apk binary
+*.idsig binary
+*.bin binary
+*.bgq binary
+*.safetensors binary
+*.xlsx binary
+*.keystore binary
+
+# 数据与文档
+*.tsv text eol=lf
+*.md text eol=lf
+*.java text eol=lf
+*.sh text eol=lf

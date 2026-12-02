@@ -1,0 +1,441 @@
+package com.minime.ime;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Pinyin syllable helpers for the 9-key layout.
+ *
+ * The 9-key keyboard only produces digits (abc = 2 ... wxyz = 9), so the raw
+ * input cannot be turned back into letters without a syllable table. This class
+ * provides the three things the UI needs:
+ *
+ *   code(syllable)  - "nihao" -> "64426", one digit per letter
+ *   split(pinyin)   - "nihaoma" -> [ni, hao, ma] (whole-string parsing)
+ *   neighbours(key) - neighbouring keys including diagonals
+ */
+public final class Syllables {
+
+    /** Longest syllable in the table ("zhuang"/"chuang"). */
+    public static final int MAX_LEN = 6;
+
+    /** Standard full-pinyin syllables, shared by T9 and manual segmentation. */
+    private static final String SYLLABLES =
+            "a ai an ang ao e ei en eng er o ou "
+            + "ba bai ban bang bao bei ben beng bi bian biao bie bin bing bo bu "
+            + "ca cai can cang cao ce cen ceng cha chai chan chang chao che chen cheng chi chong chou "
+            + "chu chua chuai chuan chuang chui chun chuo ci cong cou cu cuan cui cun cuo "
+            + "da dai dan dang dao de dei den deng di dia dian diao die ding diu dong dou du duan dui dun duo "
+            + "fa fan fang fei fen feng fiao fo fou fu "
+            + "ga gai gan gang gao ge gei gen geng gong gou gu gua guai guan guang gui gun guo "
+            + "ha hai han hang hao he hei hen heng hong hou hu hua huai huan huang hui hun huo "
+            + "ji jia jian jiang jiao jie jin jing jiong jiu ju juan jue jun "
+            + "ka kai kan kang kao ke kei ken keng kong kou ku kua kuai kuan kuang kui kun kuo "
+            + "la lai lan lang lao le lei leng li lia lian liang liao lie lin ling liu lo long lou "
+            + "lu luan lun luo lv lve "
+            + "ma mai man mang mao me mei men meng mi mian miao mie min ming miu mo mou mu "
+            + "na nai nan nang nao ne nei nen neng ni nian niang niao nie nin ning niu nong nou "
+            + "nu nuan nuo nv nve "
+            + "pa pai pan pang pao pei pen peng pi pian piao pie pin ping po pou pu "
+            + "qi qia qian qiang qiao qie qin qing qiong qiu qu quan que qun "
+            + "ran rang rao re ren reng ri rong rou ru ruan rui run ruo "
+            + "sa sai san sang sao se sen seng sha shai shan shang shao she shei shen sheng shi "
+            + "shou shu shua shuai shuan shuang shui shun shuo si song sou su suan sui sun suo "
+            + "ta tai tan tang tao te tei teng ti tian tiao tie ting tong tou tu tuan tui tun tuo "
+            + "wa wai wan wang wei wen weng wo wu "
+            + "xi xia xian xiang xiao xie xin xing xiong xiu xu xuan xue xun "
+            + "ya yan yang yao ye yi yin ying yo yong you yu yuan yue yun "
+            + "za zai zan zang zao ze zei zen zeng zha zhai zhan zhang zhao zhe zhei zhen zheng "
+            + "zhi zhong zhou zhu zhua zhuai zhuan zhuang zhui zhun zhuo zi zong zou zu zuan zui zun zuo";
+    private static final String[] LIST = SYLLABLES.trim().split("\\s+");
+    private static final Set<String> VALID = new HashSet<String>();
+
+    private static final String[] NEIGHBOURS = new String[10];
+
+    static {
+        for (String s : LIST) {
+            VALID.add(s);
+        }
+        // 1 2 3
+        // 4 5 6
+        // 7 8 9
+        //   0
+        NEIGHBOURS[1] = "245";
+        NEIGHBOURS[2] = "13456";
+        NEIGHBOURS[3] = "256";
+        NEIGHBOURS[4] = "12578";
+        NEIGHBOURS[5] = "12346789";
+        NEIGHBOURS[6] = "23589";
+        NEIGHBOURS[7] = "4580";
+        NEIGHBOURS[8] = "456790";
+        NEIGHBOURS[9] = "5680";
+        NEIGHBOURS[0] = "789";
+    }
+
+    private Syllables() {
+    }
+
+    public static boolean isSyllable(String text) {
+        return text != null && VALID.contains(text);
+    }
+
+    static String[] allSyllables() {
+        return LIST;
+    }
+
+    private static final String INITIALS = "b p m f d t n l g k h j q x zh ch sh r z c s y w";
+
+    /** First-character choices: complete syllables, initials, then literal digit. */
+    public static List<String> leadingReadings(String digits) {
+        List<String> out = readings(digits, 0, null);
+        java.util.Collections.sort(out, (a, b) -> {
+            int d = Integer.compare(b.length(), a.length());
+            return d == 0 ? a.compareTo(b) : d;
+        });
+        List<String> initials = new ArrayList<>();
+        if (digits.isEmpty()) return out;
+        for (String s : INITIALS.split(" "))
+            if (digits.startsWith(code(s)) && !out.contains(s)) initials.add(s);
+        java.util.Collections.sort(initials, (a, b) -> {
+            int d = Integer.compare(b.length(), a.length());
+            return d == 0 ? a.compareTo(b) : d;
+        });
+        out.addAll(initials);
+        out.add(digits.substring(0, 1));
+        return out;
+    }
+
+    public static List<String> startingWith(String initial) {
+        List<String> out = new ArrayList<>();
+        for (String s : LIST) if (s.startsWith(initial)) out.add(s);
+        return out;
+    }
+
+    /** All literal readings at this offset, even if no word contains them. */
+    public static List<String> readings(String digits, int offset, String current) {
+        List<String> out = new ArrayList<>();
+        if (offset < 0 || offset >= digits.length()) return out;
+        for (String s : LIST) if (digits.startsWith(code(s), offset)) out.add(s);
+        java.util.Collections.sort(out, (a, b) -> {
+            if (a.equals(current)) return b.equals(current) ? 0 : -1;
+            if (b.equals(current)) return 1;
+            int len = current == null ? 0 : current.length();
+            int d = Integer.compare(Math.abs(a.length() - len), Math.abs(b.length() - len));
+            return d == 0 ? a.compareTo(b) : d;
+        });
+        return out;
+    }
+
+    /** Dictionary-independent parse: minimize unknown keys, then syllable count. */
+    public static List<String> splitDigits(String digits) {
+        int n = digits.length();
+        int[] cost = new int[n + 1];
+        String[] next = new String[n];
+        for (int i = n - 1; i >= 0; i--) {
+            cost[i] = cost[i + 1] + 100;
+            next[i] = digits.substring(i, i + 1);
+            for (String s : LIST) {
+                if (digits.startsWith(code(s), i) && cost[i + s.length()] + 1 < cost[i]) {
+                    cost[i] = cost[i + s.length()] + 1;
+                    next[i] = s;
+                }
+            }
+        }
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < n; i += next[i].length()) out.add(next[i]);
+        return out;
+    }
+
+    /** Display state per editing cell in the 9-key composing bar. */
+    public static final byte CELL_NORMAL = 0;
+    public static final byte CELL_PARTIAL = 1;
+    public static final byte CELL_WARN = 2;
+
+    /** Default representative pinyin initial for a single 9-key digit ('2'..'9'). */
+    private static final String DEFAULT_DIGIT_LETTER = "cdhlnstz";
+
+    /**
+     * One fixed-width single-character display cell per ORIGINAL key.
+     * Complete syllables render as normal letters; incomplete valid pinyin
+     * prefixes resolve to a single representative letter (from the top
+     * candidate's matching prefix or common pinyin prefix, never expanding into
+     * disruptive "[jkl]" brackets); unresolvable or auto-corrected typo keys
+     * are flagged with {@link #CELL_WARN} so mistakes stand out immediately.
+     */
+    public static List<String> editingCells(String digits, List<String> syllables, String selectedLeading) {
+        return editingCells(digits, syllables, selectedLeading, null, false, null);
+    }
+
+    public static List<String> editingCells(String digits, List<String> syllables, String selectedLeading,
+                                            String topKey, boolean topEdited, byte[] outStates) {
+        int n = digits.length();
+        String[] arr = new String[n];
+        byte[] states = new byte[n];
+        for (int i = 0; i < n; i++) states[i] = CELL_WARN;
+
+        int offset = 0;
+        if (syllables != null) {
+            for (String s : syllables) {
+                String encoded = code(s);
+                if (encoded != null && digits.startsWith(encoded, offset)) {
+                    for (int i = 0; i < s.length(); i++) {
+                        arr[offset + i] = s.substring(i, i + 1);
+                        states[offset + i] = CELL_NORMAL;
+                    }
+                }
+                offset += s.length();
+            }
+        }
+        // The sidebar can select a full reading or just an initial. It is not
+        // stored in lockedSyllables, but must also be reflected in the editor.
+        String selectedCode = selectedLeading == null ? null : code(selectedLeading);
+        if (selectedCode != null && digits.startsWith(selectedCode)) {
+            for (int i = 0; i < selectedLeading.length(); i++) {
+                arr[i] = selectedLeading.substring(i, i + 1);
+                states[i] = CELL_NORMAL;
+            }
+        }
+
+        // Resolve any remaining unresolved spans cleanly to single letters without "[jkl]" jumps.
+        int i = 0;
+        while (i < n) {
+            if (arr[i] != null) { i++; continue; }
+            int end = i;
+            while (end < n && arr[end] == null) end++;
+            if (topKey != null && topKey.length() >= end) {
+                String subKey = topKey.substring(i, end);
+                String subCode = code(subKey);
+                if (subCode != null && subCode.equals(digits.substring(i, end))) {
+                    for (int k = i; k < end; k++) {
+                        arr[k] = topKey.substring(k, k + 1);
+                        states[k] = CELL_PARTIAL;
+                    }
+                    i = end;
+                    continue;
+                }
+            }
+            int pos = i;
+            while (pos < end) {
+                String prefix = bestPartialPrefix(digits.substring(pos, end));
+                if (prefix != null && !prefix.isEmpty()) {
+                    for (int k = 0; k < prefix.length(); k++) {
+                        arr[pos + k] = prefix.substring(k, k + 1);
+                        states[pos + k] = CELL_PARTIAL;
+                    }
+                    pos += prefix.length();
+                } else {
+                    arr[pos] = digits.substring(pos, pos + 1);
+                    states[pos] = CELL_WARN;
+                    pos++;
+                }
+            }
+            i = end;
+        }
+
+        // Flag mistyped positions when the #1 candidate is a T9 typo correction.
+        if (topEdited && topKey != null && !topKey.isEmpty()) {
+            if (topKey.length() == n) {
+                for (int k = 0; k < n; k++) {
+                    if (digitOf(topKey.charAt(k)) != digits.charAt(k)) {
+                        states[k] = CELL_WARN;
+                    }
+                }
+            } else {
+                int minLen = Math.min(n, topKey.length());
+                int diff = minLen;
+                for (int k = 0; k < minLen; k++) {
+                    if (digitOf(topKey.charAt(k)) != digits.charAt(k)) { diff = k; break; }
+                }
+                if (diff < n) states[diff] = CELL_WARN;
+                else if (n > 0) states[n - 1] = CELL_WARN;
+            }
+        }
+
+        if (outStates != null && outStates.length >= n) {
+            System.arraycopy(states, 0, outStates, 0, n);
+        }
+        List<String> cells = new ArrayList<>(n);
+        for (int k = 0; k < n; k++) cells.add(arr[k]);
+        return cells;
+    }
+
+    /**
+     * Finds the longest valid pinyin syllable prefix matching the start of {@code tailDigits},
+     * preferring common Chinese initials/digraphs (zh/ch/sh, l/s/d/z/c/n/h/t) so unfinished
+     * 9-key input stays a calm single letter per key instead of "[jkl]".
+     */
+    private static String bestPartialPrefix(String tailDigits) {
+        if (tailDigits == null || tailDigits.isEmpty()) return null;
+        int lim = Math.min(MAX_LEN, tailDigits.length());
+        for (int len = lim; len >= 2; len--) {
+            String target = tailDigits.substring(0, len);
+            String best = null;
+            int bestRank = Integer.MAX_VALUE;
+            for (String s : LIST) {
+                if (s.length() < len) continue;
+                String pref = s.substring(0, len);
+                String encoded = code(pref);
+                if (!target.equals(encoded)) continue;
+                int rank = partialPrefixRank(pref);
+                if (rank < bestRank) {
+                    bestRank = rank;
+                    best = pref;
+                }
+            }
+            if (best != null) return best;
+        }
+        char c = tailDigits.charAt(0);
+        if (c >= '2' && c <= '9') {
+            return String.valueOf(DEFAULT_DIGIT_LETTER.charAt(c - '2'));
+        }
+        return null;
+    }
+
+    private static int partialPrefixRank(String pref) {
+        if (pref.equals("zh") || pref.equals("ch") || pref.equals("sh")) return 0;
+        if (pref.length() == 2) {
+            char c0 = pref.charAt(0);
+            int idx = "sldzchnytwjbmgqxpkfraeo".indexOf(c0);
+            return idx >= 0 ? 10 + idx : 50;
+        }
+        return 100;
+    }
+
+    public static List<List<String>> options(String input, boolean digits, int limit) {
+        List<List<String>> out = new ArrayList<>();
+        // Breadth by syllable count keeps xian and xi'an reachable in T9.
+        for (int count = 1; count <= Math.min(6, input.length()) && out.size() < limit; count++) {
+            collect(input, 0, digits, count, new ArrayList<String>(), out, limit);
+        }
+        return out;
+    }
+
+    private static void collect(String input, int at, boolean digits, int remaining,
+                                List<String> path, List<List<String>> out, int limit) {
+        if (out.size() >= limit) return;
+        if (remaining == 0) {
+            if (at == input.length()) out.add(new ArrayList<>(path));
+            return;
+        }
+        if (input.length() - at < remaining || input.length() - at > remaining * MAX_LEN) return;
+        for (String syllable : LIST) {
+            String key = digits ? code(syllable) : syllable;
+            if (key != null && input.startsWith(key, at)) {
+                path.add(syllable);
+                collect(input, at + key.length(), digits, remaining - 1, path, out, limit);
+                path.remove(path.size() - 1);
+            }
+        }
+    }
+
+    /** Keypad digit of a latin letter, 0 when the char is not a letter. */
+    public static char digitOf(char letter) {
+        if (letter < 'a' || letter > 'z') {
+            return 0;
+        }
+        switch (letter) {
+            case 'a':
+            case 'b':
+            case 'c':
+                return '2';
+            case 'd':
+            case 'e':
+            case 'f':
+                return '3';
+            case 'g':
+            case 'h':
+            case 'i':
+                return '4';
+            case 'j':
+            case 'k':
+            case 'l':
+                return '5';
+            case 'm':
+            case 'n':
+            case 'o':
+                return '6';
+            case 'p':
+            case 'q':
+            case 'r':
+            case 's':
+                return '7';
+            case 't':
+            case 'u':
+            case 'v':
+                return '8';
+            default:
+                return '9';
+        }
+    }
+
+    /** Digit form of a syllable: "nihao" -> "64426". */
+    public static String code(String syllable) {
+        StringBuilder sb = new StringBuilder(syllable.length());
+        for (int i = 0; i < syllable.length(); i++) {
+            char d = digitOf(syllable.charAt(i));
+            if (d == 0) {
+                return null;
+            }
+            sb.append(d);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Minimize unmatched letters across the whole string, then syllable count.
+     * For example, "hanguo" becomes "han|guo", not "hang|u|o".
+     * Unmatched letters are retained so every typed key stays deletable.
+     */
+    public static List<String> split(String pinyin) {
+        return split(pinyin, 0);
+    }
+
+    /** Prefer the expected character count when the dictionary supplies it. */
+    public static List<String> split(String pinyin, int count) {
+        List<String> out = new ArrayList<String>();
+        if (pinyin == null || pinyin.isEmpty()) {
+            return out;
+        }
+        int n = pinyin.length();
+        int[][] cost = new int[n + 1][n + 1];
+        int[][] back = new int[n + 1][n + 1];
+        for (int[] row : cost) java.util.Arrays.fill(row, 100000);
+        cost[n][0] = 0;
+        for (int i = n - 1; i >= 0; i--) {
+            for (int len = Math.min(MAX_LEN, n - i); len >= 1; len--) {
+                boolean valid = VALID.contains(pinyin.substring(i, i + len));
+                if (!valid && len != 1) continue;
+                for (int k = 1; k <= n; k++) {
+                    int c = cost[i + len][k - 1] + (valid ? 0 : 100);
+                    if (c < cost[i][k]) {
+                        cost[i][k] = c;
+                        back[i][k] = len;
+                    }
+                }
+            }
+        }
+        int best = 1;
+        for (int k = 2; k <= n; k++) {
+            if (cost[0][k] < cost[0][best]) best = k;
+        }
+        if (count > 0 && count <= n && cost[0][count] == 0) best = count;
+        for (int i = 0; i < n;) {
+            int len = back[i][best--];
+            if (len == 0) len = 1;
+            out.add(pinyin.substring(i, i + len));
+            i += len;
+        }
+        return out;
+    }
+
+    /** Adjacent keypad keys, including diagonals. */
+    public static String neighbours(char digit) {
+        int d = digit - '0';
+        if (d < 0 || d > 9) {
+            return "";
+        }
+        return NEIGHBOURS[d];
+    }
+}

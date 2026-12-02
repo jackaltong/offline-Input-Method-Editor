@@ -1,0 +1,32 @@
+{
+  "source_sha256": "252c889a774b1af9d6f8b62ef117cc7be50548f403a66424b056586ff045a3fc",
+  "reviewed_source_rows": 7885,
+  "results": {
+    "新增英文词": 5460,
+    "新增汉字混合词": 1167,
+    "忽略": 1226,
+    "英文大小写去重": 32
+  },
+  "mixed_unique_words": 1167,
+  "mixed_reading_records": 1167,
+  "english_words_from_source": 5460,
+  "english_seed_words": [
+    "a",
+    "i"
+  ],
+  "english_total_words": 5462,
+  "chinese_baseline_words": 877851,
+  "chinese_and_mixed_words": 879018,
+  "chinese_dictionary_sha256": "b97ee59fc21fa5655fa8eab01602ab209efea7aedcbefd1b0408ac1556548006",
+  "mixed_sha256": "dd8b5d02c8134c8f1e08f0b773741b7ea511fae730aa5f4f7b2bd59b570349fb",
+  "english_sha256": "0ce8754fe274a3759ab68961af148652548b1392e6d69f02c560939b1b56148e",
+  "spelling_source": "https://github.com/LibreOffice/dictionaries/tree/master/en",
+  "spelling_version": "SCOWL en_US 2020.12.07 / 5ef55f9",
+  "spelling_dic_sha256": "f0b1a234bd178bdd01875b2a392a9647f888b8fe879f79c52aae62c2759b3647",
+  "spelling_aff_sha256": "e746c882dd6f303c2c46e7452804b9201115a6942cfeb15f18f8edf774d2e24e",
+  "spelling_readme_sha256": "168b4c01cb841f766a72f310b065c04d09cff46376c37a81d799593ce751c371",
+  "spelling_filter": "Lowercase lookup using spylls 0.1.7; conservative US spelling subset",
+  "weights": "wordfreq 3.1.1 exact English/Chinese frequency * 1e8, rounded min 1; absent mixed terms fallback 8; source raw scores ignored",
+  "mixed_encoding": "Source Han pinyin + literal lowercase letters + digit-by-digit Mandarin names",
+  "source_license": "User-provided source, no redistribution license stated"
+}

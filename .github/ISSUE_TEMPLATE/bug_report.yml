@@ -1,0 +1,69 @@
+name: Bug report
+description: 报告输入法行为异常、崩溃或候选结果问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请尽量提供可复现的输入、机型与版本信息。
+        如果是安全问题（隐私泄漏、保险箱绕过等），请不要在这里提交，参考 SECURITY.md 私下报告。
+  - type: input
+    id: version
+    attributes:
+      label: MiniIME 版本
+      description: 在 设置 → 关于 / 安装包信息中查看，例如 1.34.0 (versionCode 47)
+      placeholder: 1.34.0 (47)
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 设备与系统
+      placeholder: 小米 14 / Android 14 / HyperOS 1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: layout
+    attributes:
+      label: 键盘布局
+      options:
+        - 九键拼音
+        - 26 键全拼
+        - 英文 QWERTY
+        - 数字 / 符号
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 按键序列、选择过的音节或候选、宿主应用名称
+      placeholder: |
+        1. 打开微信输入框
+        2. 九键输入 24264（changjing）
+        3. 点左侧音节 chang
+        4. 期望出现「肠镜」，实际第 X 位才是
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 可附截图或录屏
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: 日志、是否可稳定复现、是否清空过个人词库等
+    validations:
+      required: false
