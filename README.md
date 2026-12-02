@@ -178,6 +178,11 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_*.py'
 
 欢迎提交 issue 与 PR。请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，并确保 `bash tools/test_engine.sh` 全部通过。
 
+## 作者
+
+- **tonghuatuo**
+- **jiayuan**
+
 ## 许可证
 
-应用代码以 **Apache License 2.0** 发布，见 [LICENSE](LICENSE)。内置词库与模型权重来自不同来源，各自遵循 [NOTICE](NOTICE) 中声明的许可；其中由 CC BY-SA 4.0 数据衍生的部分继续适用 CC BY-SA 4.0。
+应用代码以 **Apache License 2.0** 发布，见 [LICENSE](LICENSE)。Copyright 2026 tonghuatuo, jiayuan。内置词库与模型权重来自不同来源，各自遵循 [NOTICE](NOTICE) 中声明的许可；其中由 CC BY-SA 4.0 数据衍生的部分继续适用 CC BY-SA 4.0。

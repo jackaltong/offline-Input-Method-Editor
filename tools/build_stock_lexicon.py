@@ -3,6 +3,12 @@
 
 Dependencies: openpyxl, pypinyin==0.55.0, opencc-python-reimplemented==0.1.7.
 Usage: python tools/build_stock_lexicon.py tools/lexicon/stocks/sources
+
+The raw exchange exports are not distributed with this repository. Download them
+from the official URLs listed in tools/lexicon/stocks/README.md, place them in
+the directory passed on the command line, and verify them against
+tools/lexicon/stocks/manifest.json before running this script.
+
 Official short names are the coverage unit; counters are not issuer counts.
 """
 import collections
@@ -90,7 +96,19 @@ def spell(word):
     return re.sub("[^a-z]", "", "".join(parts)), re.sub("[^a-z]", "", "".join(s[:1] for s in parts))
 
 
+REQUIRED_SOURCES = ("sse.json", "szse.xlsx", "bse.json", "hkex.xlsx")
+
+
 def main(source):
+    missing = [name for name in REQUIRED_SOURCES if not (source / name).is_file()]
+    if missing:
+        names = ", ".join(missing)
+        sys.exit(
+            f"missing exchange snapshot(s) in {source}: {names}\n"
+            "The raw exports are not shipped with this repository. Download them from the\n"
+            "official URLs in tools/lexicon/stocks/README.md and verify the SHA-256 values\n"
+            "recorded in tools/lexicon/stocks/manifest.json before regenerating."
+        )
     OUT.mkdir(parents=True, exist_ok=True)
     records = []
 

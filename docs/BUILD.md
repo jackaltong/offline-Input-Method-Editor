@@ -80,6 +80,8 @@ python3 tools/update_dict.py app/src/main/assets/dict.bin
 - `tools/lexicon/sources.json`：上游固定提交、URL、内容校验值、分类数量和权重规则。
 - `tools/lexicon/acceptance.tsv`：独立核对的 173 个验收输入。
 
+> 许可说明：`user-reference.tsv` 与 `pinyin-reference.tsv` 只用于离线重建并校验已提交的 `dict.bin`，不是 Apache-2.0 代码的一部分，也**没有**开放数据许可；它们派生自用户提供的 CSV，原始权利归其作者。股票快照的交易所原始导出文件（`sse.json`、`szse.xlsx`、`bse.json`、`hkex.xlsx`）**不在仓库中**，需要时按 `tools/lexicon/stocks/README.md` 的官方地址重新下载并用 `manifest.json` 校验。详见根目录 `NOTICE`。
+
 修改场景词表或读音后，重新生成增补表并应用：
 
 ```bash

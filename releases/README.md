@@ -26,6 +26,9 @@ releases/
 | `releasedAt` | 发布日期（YYYY-MM-DD） |
 | `signingCertSha256` | 签名证书 SHA-256 指纹 |
 | `notes` | 对应的迭代说明路径 |
+| `noticeNote` | 可选。该 APK 内嵌 NOTICE 与仓库版本不一致时的说明 |
+
+> 1.34.0 的 APK 构建于仓库切换为 Apache-2.0 之前，包内 `assets/NOTICE.txt` 仍写 “as-is for evaluation”。仓库根目录的 `NOTICE` 是当前有效版本，以仓库为准；后续版本会直接内嵌新 NOTICE。
 
 ## 校验下载
 

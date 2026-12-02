@@ -3,7 +3,7 @@ MiniIME — license and third party notices
 
 Application code
 ----------------
-Copyright 2026 MiniIME contributors
+Copyright 2026 tonghuatuo, jiayuan
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -39,10 +39,14 @@ review notes: tools/lexicon/financial-sources.md.
 
 The independent stocks.tsv supplement added in 1.20.0 derives security names
 from SSE, SZSE, BSE official market information and HKEX public lists dated
-2026-11-20. Source URLs, scope, archived files and checksums are documented in
+2026-11-20. Source URLs, scope and checksums are documented in
 tools/lexicon/stocks. Names, simplified forms and pinyin input aliases are
 included; original source rights remain with their respective providers.
 No open-data license is asserted for these exchange source materials.
+The exchange's own export files (sse.json, szse.xlsx, bse.json, hkex.xlsx) are
+NOT distributed with this repository; only the derived name list, the source
+URLs and the SHA-256 values are kept, so the raw compilations can be re-fetched
+from the providers if needed.
 OpenCC (opencc-python-reimplemented 0.1.7, Apache-2.0) is used at build time
 for traditional-to-simplified conversion; no OpenCC runtime is in the APK.
 
@@ -52,6 +56,43 @@ merged, re-keyed to pinyin, de-duplicated, sorted and annotated with a frequency
 value. The open-data compilation through 1.10.0 is distributed under CC BY-SA
 4.0. The user-provided additions in items 9 and 10 carry their original provenance;
 this notice does not assign an open-source license to the supplied reference.
+
+The incremental supplements tools/lexicon/user-reference.tsv and
+tools/lexicon/pinyin-reference.tsv are kept only so the committed dict.bin can be
+rebuilt and verified without network access. They are build inputs, not part of
+the Apache-2.0 licensed application code; they are derived from the user-supplied
+CSV files named in items 9 and 10, whose authors retain their rights. No
+open-data or open-source license is asserted for these two files. Their word and
+reading content is already part of the compiled dict.bin; removing the files
+would not remove that compiled data. Anyone redistributing the repository or the
+APK is responsible for their own basis to redistribute this data.
+
+Bigram model: app/src/main/assets/bigram.bgq
+-------------------------------------------
+Numeric bigram table derived from the Inputx bigram corpus (inputx-pinyin
+project). The underlying corpora are zh-wikipedia (CC BY-SA 4.0) and
+zh-opensubtitles (CC BY 4.0); the accompanying code/licenses are MIT and
+Apache-2.0. Attribution is required at the dataset level: this table
+incorporates Wikipedia and OpenSubtitles data in aggregate numeric form.
+The table is a derived frequency estimate, not a verbatim copy of either
+corpus, and no source text is bundled.
+License texts and the per-source list: tools/lexicon/licenses/
+inputx-bigrams-LICENSES.md, inputx-bigrams-LICENSE-MIT.txt and
+inputx-bigrams-LICENSE-APACHE.txt.
+
+Neural reranker: app/src/main/assets/reranker-4m.safetensors
+------------------------------------------------------------
+4M-parameter reranker trained from scratch for this project. Weights are
+released under Apache-2.0, subject to the upstream dataset terms below.
+Training data: 8 shards of SkyPile-150B (https://huggingface.co/datasets/
+Skywork/SkyPile-150B, Skywork Community License, commercial use supported),
+plus project-authored synthetic IME/finance/chat sentences and project lexicon
+tuning. No LCCC (thu-coai/CDial-GPT) or other research-only corpus was used.
+Artifact: 4,494,344 bytes, SHA-256
+d8f5fe325dee1fe132185788a7ee94bc0c16bb2565624537893d69c663c1d002.
+The weights are a trained derivative; the SkyPile source text is not redistributed.
+Full provenance: tools/lexicon/licenses/minime-reranker-4M-LICENSE.txt and
+minime-reranker-4M-provenance.json.
 
 Ranking reference added in 1.17.2
 -------------------------------
