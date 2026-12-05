@@ -1,182 +1,107 @@
-<div align="center">
+# MiniIME 1.41.1（离线拼音输入法 · 商用净室版）
 
-# MiniIME
+MiniIME 是一款**纯离线、无广告、无网络权限**的 Android 中文拼音输入法，全部词库检索、九键纠错、Bigram 搭配与 4M 本地神经网络上下文重排均在设备本地运行。
 
-**完全离线、零网络权限的 Android 中文输入法**
-
-全拼 · 九键 · 英文补全 · 数字 · 符号 · Emoji · 本地神经重排
-
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Android](https://img.shields.io/badge/Android-5.0%2B%20(API%2021)-3DDC84.svg)](#系统要求)
-[![Version](https://img.shields.io/badge/version-1.34.0-orange.svg)](releases/1.34.0/)
-[![Tests](https://img.shields.io/badge/tests-15%20suites-brightgreen.svg)](docs/BUILD.md#测试)
-[![Network](https://img.shields.io/badge/network-none-critical.svg)](#隐私与安全)
-
-</div>
+- **当前版本**：`1.41.1`（`versionCode = 63`）
+- **应用权限**：仅申请 `android.permission.USE_BIOMETRIC`（仅用于本机加密保险箱的硬件生物识别解锁）；**未申请 `INTERNET`、存储、通讯录、录音或悬浮窗权限**。
+- **版权归属**：Copyright (c) 2026 tonghuatuo, jiayuan
 
 ---
 
-## 简介
+## 一、核心特性
 
-MiniIME 是一个从零实现的离线 Android 中文输入法。它不申请网络权限，不联网，不上传任何输入内容，所有词库、语言模型和排序都在设备本地完成。
+1. **全拼 26 键 & 九键 T9 混合输入**
+   - 支持全拼与九键即时切换、模糊音（`z/zh`、`c/ch`、`s/sh`、`l/n`、`in/ing`、`en/eng` 等）、隔音符号「分词」（如 `xian` → `xi'an`）、九键无抖动单格拼音编辑栏与左侧音节锁定。
+   - **长句与纠错引擎**：支持九键单键误触/多键连续误触容错、非连贯组合词剪枝、500,000 条中文词级 Bigram PMI 搭配评分。
+   - **本地 4M 神经网络上下文重排（ARM NEON INT8 JNI）**：`app/src/main/assets/reranker-4m.safetensors`（6 层 Pre-LN GPT-2，4.49 MB，ARM64 实测推理延迟 p50 ≈ 2.0 ms），结合已上屏上下文自动拉升语义最匹配的候选词。
+   - **纯离线下一词 / 下一句智能联想**：中文上屏后自动在候选条展示高概率下一词/口语短句（支持横向滑动、展开选择与右上角 `×` 一键清空，无多余空白编辑栏，继续输入拼音即刻让位，密码框与英文模式自动静默），融合「个人自学习 Bigram + CC0 1.0 联想词表与项目短锚点 `next_phrases.tsv` + 零 SA 50 万条 Bigram + 4M 本地 PMI 上下文重排」，零外部版权风险。
+   - **自用高频单字提权与「自用高频词辅助提醒」（v1.40.0 新增）**：用户常选的单字以及之前使用过的词语所包含的单字，在单字候选中会自动适度靠前排序（不挤压高频首位字）；当用户在展开候选面板翻页寻找后折返到常用字/词所在页时，会触发一次零 GC 呼吸灯轻闪提醒（760 ms 自动熄灭，零常驻开销），支持在键盘「设置 → 体验 → 自用高频词辅助提醒」中随时关闭。
+2. **跨布局剪贴板一键粘贴**
+   - 复制文本后首次打开键盘（覆盖九键、26 键、英文、数字、符号全部布局），顶部候选条自动弹出预览胶囊，点击即可一键上屏，单次生效不反复打扰；对系统标记 `EXTRA_IS_SENSITIVE` 的敏感剪贴板内容自动脱敏隐藏。
+   - 内置本机剪贴板历史（保留最近 20 条，支持一键上屏/转存快捷短句/删除/清空）、**右侧「贴」徽标直达双页签面板（默认「最近记录」+ 并列「快捷回复」自定义短句，v1.41.0 新增）**与硬件指纹加密「保险箱」（Android Keystore AES-GCM，数据仅存应用私有目录）。
+3. **动态与自定义键盘皮肤**
+   - 内置多套低功耗零 GC 动态主题背景（含三款全新高清实景质感「圣诞树（金色）」「圣诞树（原色）」「圣诞树（粉色）」叠加实时呼吸星芒与星尘光晕、流星夜空、火树银花、樱花飘落、新年烟花）及本地相册图片裁剪背景。
+4. **隐私与合规设计**
+   - 密码输入框自动关闭自学习与记忆；用户词库 `userdict.tsv` 仅存应用私有目录，支持一键清空。
+   - 应用首页内置「查看开源许可与数据署名 ›」弹窗，并在 APK 内 `assets/licenses/` 随包分发全部开源协议原文。
 
-项目没有使用 Gradle，也没有引入第三方输入法引擎：词库、解码器、九键纠错、双字语言模型、4M 参数神经重排模型和键盘 UI 都是本项目自研代码，构建脚本直接调用 `aapt2` / `d8` / `apksigner`。
+---
 
-- **中文词条**：约 89 万条（1.34.0 重建后 `890,852` 条记录），含金融、股票、医疗、地名、口语等专项词表
-- **英文词条**：5,462 个，支持前缀补全
-- **本地重排**：4M 参数、自研训练的神经重排模型，NEON 优化，单次重排 `p50 ≈ 1.9 ms`
-- **包体**：15 MB，最低 Android 5.0（API 21），targetSdk 34
-- **测试**：15 组引擎回归测试，覆盖排序、九键纠错、导入词库、保险箱等
+## 二、离线资产清单（商用净室版）
 
-## 为什么是「离线」
+| 资产文件 | 规模 | 体积 | 来源与许可说明 |
+| --- | --- | --- | --- |
+| `app/src/main/assets/dict.bin` | **505,568** 条中文“词+拼音” | ~12.4 MB | 基于 `FineWeb-2 cmn_Hani`（ODC-By 1.0，2022–2024 多字现代词频与 17,445 条清洗新词）、`OPUS-OpenSubtitles`（CC BY 4.0）、`CC-CEDICT`（CC BY-SA 4.0）、`wordfreq`（CC BY-SA 4.0）、`THUOCL`（MIT）、`phrase-pinyin-data` / `pinyin-data` / `jieba`（MIT）、`Administrative-divisions-of-China`（WTFPL-2.0）及项目自研词表构建；**衍生词库及本项目全部修改按 CC BY-SA 4.0 发布** |
+| `app/src/main/assets/bigram.bgq` | **63,000** 词 / **500,000** 边 | ~2.8 MB | **零 ShareAlike 现代语料构建**：由 `FineWeb-2 cmn_Hani`（ODC-By 1.0，3,789 万句）+ `OPUS-OpenSubtitles`（CC BY 4.0，776 万口语句，2× 权重）从头统计生成，完全移除旧版维基百科 CC BY-SA 依赖，完整分片溯源见 `corpus_provenance.json` |
+| `app/src/main/assets/reranker-4m.safetensors` | 4M INT8 参数 / 8,192 词表 | ~4.3 MB | 权重许可 `Apache-2.0`；由 `SkyPile-150B` 精选分片（`Skywork Community License`）+ 项目原创合成短句从头训练，**0 LCCC / 0 仅限科研语料**，33 条评测句防泄漏 0 命中 |
+| `app/src/main/assets/english.tsv` | **40,415** 英文词条 | ~877 KB | 直接从 `SCOWL en_US 2020.12.07`（MIT-like）展开生成，叠加项目原创高频分层权重 |
+| `app/src/main/assets/mixed.tsv` | **140** 中英/数字混合词 | ~3.3 KB | 项目独立编写（`tools/lexicon/mixed-curated.tsv`），覆盖 `AI助手`、`5G网络`、`A股`、`B超`、`WiFi密码`、`PDF文档`、`1号线` 等高频词 |
+| `app/src/main/assets/next_phrases.tsv` | **791** 组续写触发词 / **3,805** 映射 | ~61 KB | 由 `tools/lexicon/next-phrases-v1-cc0.tsv`（CC0 1.0 Universal，679 触发词 / 45 场景）+ 项目原创短锚点表 `next-phrases-anchors.tsv`（123 触发词）合并构建，零外部版权风险 |
+| `app/src/main/assets/skins/christmas_*.jpg` | **3** 款圣诞树皮肤底图 | ~516 KB | 项目独立原创高清实景质感皮肤素材（金色 / 原色 / 粉色） |
+| `app/src/main/assets/stocks.tsv` | **0** 条（空占位） | 200 B | 净室版已彻底移除所有无开放数据许可的交易所行情表 |
 
-`AndroidManifest.xml` 中唯一的权限是 `USE_BIOMETRIC`（用于保险箱的本地指纹解锁），没有 `INTERNET`、存储、录音或通讯录权限。键盘、候选、词库加载、重排推理全部在设备进程内运行，不存在把输入内容发送到服务器的代码路径。
+### 架构分离与许可全文
+- **应用源码独立性**：Java / Android 资源 / JNI C 代码由本项目独立编写，运行期以独立数据文件读取 `assets/`，不构成对 CC BY-SA 4.0 数据集的代码派生。
+- **完整法律文本**：所有上游许可原文与溯源清单均存放在 `tools/lexicon/licenses/`（含 `ODC-BY-1.0.txt`、`CC-BY-4.0.txt`、`CC-BY-SA-4.0.txt`、`Skywork-Community-License.pdf` 与 `corpus_provenance.json`），并在构建时自动打包进 APK 的 `assets/licenses/` 目录。详见根目录 `NOTICE`。
+- **净室清理说明**：自 1.36.0 起，历史上曾测试导入的所有无再分发许可第三方文件（五笔86词库、主拼音词组库、`bedlate/cn-corpus`、交易所证券名单及相关脚本）已全部永久删除。
 
-安装包内附 `NOTICE` 与 `tools/lexicon/licenses/`，完整列出所有内置数据的来源与许可。
+---
 
-## 功能特性
+## 三、构建、签名与测试
 
-| 分类 | 能力 |
-|---|---|
-| 中文输入 | 26 键全拼、九键拼音、整句拼词、分段选词、音节锁定、手动分词（`xi'an` / `xian`） |
-| 纠错与模糊音 | 九键相邻键替换 / 漏键 / 多键 / 相邻换位；全拼 `zh/z`、`ch/c`、`sh/s`、`n/l`、`ang/an`、`eng/en`、`ing/in` |
-| 候选交互 | 单行滑动候选、展开多行、整句最多 160 条、前段候选 200 条、拼音条逐字母光标定位 |
-| 英文 | QWERTY 前缀补全，大小写跟随，密码/邮箱/网址输入框自动禁用建议 |
-| 中英混合 | `agu → A股`、`qqyouxiang → QQ邮箱`、`jiulinghou → 90后` |
-| 数字与符号 | 独立数字页、八类符号表、分类 Emoji（八类，纯内置字符） |
-| 编辑能力 | 剪贴板历史（最多 20 条）、方向键、选择 / 全选 / 复制 / 剪切 / 粘贴、逐字删除 |
-| 隐私功能 | 保险箱（指纹解锁）、密码框禁用学习与候选召回、不采集敏感的剪贴板文本 |
-| 外观 | 5 套动态皮肤、纯色 / 液态玻璃、RGB 调色、夜间模式、背景图片裁剪 |
-| 其他 | 触感反馈、双拇指快打、按键容错、时钟显示、误选恢复 |
+MiniIME 采用**零 Gradle 原生脚本构建**（`aapt2` → `javac` → `d8` → NDK `clang` → `zipalign -P 16` → `apksigner`），原生支持 Android 15+ 16 KB 内存页对齐。
 
-完整操作说明见 **[docs/USAGE.md](docs/USAGE.md)**。
-
-### 典型输入
-
-来自随包词库、空白用户词库：
-
-| 全拼 | 九键 | 首选 |
-|---|---|---|
-| `duiya` | `38492` | 对呀 |
-| `jiujian` | `5485426` | 九键 |
-| `haode` | `42633` | 好的 |
-| `nihao` | `64426` | 你好 |
-| `jintiantianqihenhao` | `5468426842674436426` | 今天天气很好 |
-| `beida` | `23432` | 北大 |
-
-## 下载与安装
-
-1. 打开 [releases/1.34.0](releases/1.34.0/)，下载 `MiniIME-1.34.0.apk`
-2. 在手机上允许「安装未知来源应用」
-3. 安装后打开 MiniIME，按引导启用输入法并切换
-
-校验下载文件：
+### 1. 运行全量离线引擎与合规测试（16 套测试）
 
 ```bash
-shasum -a 256 -c MiniIME-1.34.0.apk.sha256
+JAVA_HOME="/path/to/jdk17+" \
+  PATH="$JAVA_HOME/bin:$PATH" \
+  bash tools/test_engine.sh
 ```
 
-历史版本统一归档在 [`releases/`](releases/README.md)，每个版本一个目录，包含 APK、SHA-256 与元数据。
+若本机已编译宿主机 `libminime_lm.dylib` / `.so`，可额外传入 `MINIIME_NATIVE_LIB_DIR=/path/to/native` 开启 ARM NEON / JNI 路径实测。
 
-## 系统要求
-
-- Android 5.0（API 21）及以上
-- 建议 Android 8.0+ 以获得完整表情与夜间模式体验
-- 指纹保险箱需要设备具备生物识别硬件
-
-## 项目结构
-
-```
-.
-├── app/src/main/
-│   ├── AndroidManifest.xml        # 唯一权限：USE_BIOMETRIC
-│   ├── assets/                    # 词库、双字模型、神经重排权重
-│   ├── java/com/minime/ime/       # 21 个源文件：服务、引擎、UI、存储
-│   ├── jni/minime_lm.c            # 神经重排推理（NEON / 纯 C）
-│   └── res/                       # 键盘布局资源与字符串
-├── docs/
-│   ├── USAGE.md                   # 完整使用说明
-│   ├── DESIGN.md                  # 解码、排序与边界处理
-│   ├── BUILD.md                   # 构建、测试、词库维护
-│   ├── LIMITATIONS.md             # 已知边界
-│   ├── REVIEW.md                  # 1.3.0 审查与修复记录
-│   ├── 同花顺输入法排查.md          # 第三方应用兼容性排查
-│   └── iterations/                # 各版本迭代说明
-├── releases/<version>/            # 每个版本的 APK + 校验和 + 元数据
-├── tools/                         # 构建脚本、词库生成、测试与许可
-├── NOTICE                         # 第三方数据署名与许可
-└── LICENSE                        # Apache-2.0
-```
-
-### 核心模块
-
-| 文件 | 职责 |
-|---|---|
-| `ImeService.java` | 输入法服务、候选协调、上屏与组合区管理 |
-| `PinyinEngine.java` | 全拼解码、整句路径搜索、候选评分与截断 |
-| `T9Corrector.java` | 九键纠错与模糊音召回 |
-| `BigramLm.java` | 双字语言模型 |
-| `NeuralReranker.java` + `minime_lm.c` | 本地神经重排（JNI，带纯 Java 回退） |
-| `Dict.java` / `UserLexicon.java` | 只读基础词库 / 本地学习词库 |
-| `ClipboardHistory.java` / `VaultStore.java` | 剪贴板历史 / 加密保险箱 |
-| `KeyboardView.java` / `KeyboardTheme.java` / `DynamicSkinRenderer.java` | 键盘绘制、主题与动态皮肤 |
-
-## 从源码构建
-
-依赖：JDK 17+、Android SDK（platform + build-tools）、可选 NDK（用于原生重排）。
+### 2. 更新词库与语言补充资产
 
 ```bash
-export JAVA_HOME=/path/to/jdk17
-export ANDROID_JAR=$HOME/Library/Android/sdk/platforms/android-35/android.jar
-export BUILD_TOOLS=$HOME/Library/Android/sdk/build-tools/36.0.0
-bash tools/build_apk.sh
+# 重新应用维护词表并验证幂等性
+python3 tools/update_dict.py app/src/main/assets/dict.bin
+python3 tools/test_financial_dictionary.py
+
+# 重新从 SCOWL 与自研混合词表构建 english.tsv / mixed.tsv
+python3 tools/build_language_supplements.py
+python3 tools/test_language_supplements.py
 ```
 
-产物为仓库根目录的 `MiniIME.apk`。`tools/build_apk.sh` 已处理 16 KB 页对齐（`zipalign -P 16`）与签名。
+### 3. 构建与签名 APK
 
-> 发布用的签名密钥**不在本仓库中**。用 `MINIME_KEYSTORE=/path/to/release.keystore bash tools/build_apk.sh` 指定；缺失时脚本会生成一把仅用于本地调试的临时密钥并打印警告。**同一条发布线必须始终使用同一把密钥**，否则已安装用户无法覆盖升级。
-
-测试：
+> **安全红线**：本仓库**不包含任何签名密钥或密码**，`.gitignore` 已屏蔽 `*.keystore`、`*.jks`、`*.p12`。正式发布必须使用存放在仓库外部的私有 Keystore：
 
 ```bash
-bash tools/test_engine.sh
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_*.py'
+JAVA_HOME="/path/to/jdk17+" \
+ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar" \
+BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0" \
+NDK_HOME="$ANDROID_HOME/ndk/<version>" \
+RELEASE_KEYSTORE="/secure/path/outside-repo/minime-release.jks" \
+RELEASE_KS_PASS="$YOUR_KS_PASS" \
+RELEASE_KEY_ALIAS="minime_release" \
+RELEASE_KEY_PASS="$YOUR_KEY_PASS" \
+APK_OUT="./MiniIME-1.36.1-release.apk" \
+  bash tools/build_apk.sh
 ```
 
-详见 **[docs/BUILD.md](docs/BUILD.md)**。
+未设置 `RELEASE_KEYSTORE` 时，脚本仅使用本机 `~/.android/debug.keystore` 生成本地调试包，严禁用于对外发布。
 
-## 词库与第三方数据
+---
 
-内置 `dict.bin` 是由开放语料**重新编译**的衍生词库，不是任何单一来源的原样拷贝。主要来源包括 CC-CEDICT、wordfreq（CC BY-SA 4.0）、THUOCL（MIT）、`phrase-pinyin-data` / `pinyin-data`（MIT）、jieba（MIT）、中国行政区划数据（WTFPL-2.0），构建期使用 pypinyin 与 OpenCC；股票词表来自沪深北交易所与港交所公开名单；神经重排模型使用 SkyPile-150B 数据自研训练。
+## 四、目录结构
 
-逐项署名、许可、改动说明与校验值见 **[NOTICE](NOTICE)** 和 `tools/lexicon/licenses/`。
-
-## 版本历史
-
-完整变更记录见 **[CHANGELOG.md](CHANGELOG.md)**，每个版本的详细技术说明位于 [`docs/iterations/`](docs/iterations/)。
-
-| 版本 | 主要变化 |
-|---|---|
-| [1.34.0](docs/iterations/ITERATION-1.34.0.md) | 修复音节点选后候选稀疏；扩充医疗/地名/民生词表；圣诞树动态皮肤重绘 |
-| [1.33.0](docs/iterations/ITERATION-1.33.0.md) | 4M 神经重排权重改为洁净室自研训练，移除上游研究许可依赖 |
-| [1.32.0](docs/iterations/ITERATION-1.32.0.md) | 定位 `红烧` 等词的候选缺失根因，修正词库与排序 |
-| [1.30.0](docs/iterations/ITERATION-1.30.0.md) | 系统性词库与排序修复；长文本输入卡顿优化 |
-
-## 已知边界
-
-没有上下文语言模型，九键同码歧义、词内音节切分歧义仍然存在；词频来自约 2021 年的公开语料快照，不是实时输入统计；个人学习词库上限 5,000 条。完整列表见 **[docs/LIMITATIONS.md](docs/LIMITATIONS.md)**。
-
-## 隐私与安全
-
-- 无网络权限，全部推理在本地
-- 密码框不学习、不召回个人词条、不保存误选快照
-- 剪贴板历史仅保存在应用私有目录，最多 20 条、单条 10,000 字符
-- 保险箱使用本地生物识别解锁
-- 安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要公开提交 issue
-
-## 参与贡献
-
-欢迎提交 issue 与 PR。请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，并确保 `bash tools/test_engine.sh` 全部通过。
+- `app/src/main/java/com/minime/ime/`：输入法服务（`ImeService`）、键盘渲染（`KeyboardView`、`KeyboardTheme`）、解码与纠错（`PinyinEngine`、`Dict`、`T9Corrector`、`BigramLm`、`NeuralReranker`、`CompletionLexicon`、`UserLexicon`）、保险箱与设置页（`VaultStore`、`VaultActivity`、`SetupActivity`、`BackgroundActivity`）
+- `app/src/main/jni/minime_lm.c`：4M INT8 因果语言模型 ARM NEON / 标量 C JNI 推理实现
+- `app/src/main/assets/`：离线词库、Bigram、4M 重排模型及英文/混合词表
+- `tools/`：构建脚本、词库维护脚本、15 套自动化回归与合规门禁测试
+- `tools/lexicon/`：维护词表（`everyday-life.tsv`、`conversation-ranking.tsv`、`editorial-ranking.tsv`、`bigram-supplement.tsv`、`colloquial-patterns.tsv`、`polyphonic-corrections.tsv`、`next-phrases-*.tsv`、`financial-*.tsv`、`mixed-curated.tsv`）、SCOWL 词典与 `licenses/` 完整许可文本
+- `docs/iterations/`：各版本详细迭代与评测报告；本版变更见 [`CHANGELOG.md`](CHANGELOG.md)
 
 ## 作者
 
@@ -185,4 +110,5 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_*.py'
 
 ## 许可证
 
-应用代码以 **Apache License 2.0** 发布，见 [LICENSE](LICENSE)。Copyright 2026 tonghuatuo, jiayuan。内置词库与模型权重来自不同来源，各自遵循 [NOTICE](NOTICE) 中声明的许可；其中由 CC BY-SA 4.0 数据衍生的部分继续适用 CC BY-SA 4.0。
+- **应用代码**：Apache License 2.0，见 [`LICENSE`](LICENSE)。Copyright 2026 tonghuatuo, jiayuan。
+- **内置数据资产**：`dict.bin` 为 CC BY-SA 4.0；`bigram.bgq` 为 ODC-By 1.0 + CC BY 4.0；重排模型权重为 Apache-2.0（训练语料 SkyPile-150B 遵循 Skywork Community License）；`english.tsv` 源自 SCOWL（MIT-like）；`mixed.tsv`、`next_phrases.tsv` 与皮肤素材为项目原创或 CC0。完整署名与许可原文见 [`NOTICE`](NOTICE) 与 `tools/lexicon/licenses/`，并随 APK 打包在 `assets/licenses/`。

@@ -4,6 +4,17 @@
 
 | 版本 | 日期 | 主要内容 | 详情 |
 |---|---|---|---|
+| **1.41.1** | 2026-12-05 | 下一词/下一句联想、快捷回复页签、自用高频提权、三款圣诞动态皮肤、FineWeb-2 零 SA Bigram 与合规资产更新 | — |
+| **1.41.0** | 2026-12-05 | 剪贴板面板新增「快捷回复」自定义短句页签 | — |
+| **1.40.0** | 2026-12-04 | 自用高频单字提权与自用高频词呼吸灯辅助提醒（可关闭） | — |
+| **1.39.1** | 2026-12-04 | 纯离线下一词/下一句智能联想（CC0 1.0 联想词表 + 项目原创短锚点） | — |
+| **1.38.0** | 2026-12-03 | 外部现代语料消融选优：FineWeb-2 + OpenSubtitles 重建 Bigram，移除 CC BY-SA 语料依赖 | [说明](docs/iterations/ITERATION-1.38.0.md) |
+| **1.37.0** | 2026-12-03 | 全库多音字错读系统性根治 + 口语叠词/程度词体系化补齐 | [说明](docs/iterations/ITERATION-1.37.0.md) |
+| **1.36.3** | 2026-12-03 | 口语化长句解码、剪枝与词库系统性优化 | [说明](docs/iterations/ITERATION-1.36.3.md) |
+| **1.36.2** | 2026-12-03 | 深色背景 + 浅色外观对比度修复 | [说明](docs/iterations/ITERATION-1.36.2.md) |
+| **1.36.1** | 2026-12-02 | 合规与安全 Review 全项闭环：移除签名密钥、补 CC BY-SA 全文 | [说明](docs/iterations/ITERATION-1.36.1.md) |
+| **1.36.0** | 2026-12-02 | 商用合规净室版：删除未授权第三方词库与交易所名单 | [说明](docs/iterations/ITERATION-1.36.0.md) |
+| **1.35.0** | 2026-12-02 | 跨布局剪贴板一键粘贴预览条 | [说明](docs/iterations/ITERATION-1.35.0.md) |
 | **1.34.0** | 2026-12-02 | Candidate Selection Logic Fix & Broad Medical / Geographic / Civic Lexicon Expansion | [说明](docs/iterations/ITERATION-1.34.0.md) |
 | **1.33.0** | 2026-12-02 | Clean-Room 4M Neural Reranker Weight Replacement & Compliance Archival | [说明](docs/iterations/ITERATION-1.33.0.md) |
 | **1.32.0** | 2026-11-28 | Root Causes Uncovered From hongshaoguiyu / 红烧 → guiyu | [说明](docs/iterations/ITERATION-1.32.0.md) |

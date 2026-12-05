@@ -70,12 +70,24 @@ public final class PinyinEngine {
     }
 
     private double score(String word, int freq) {
-        int learned = userLexicon == null ? 0 : userLexicon.count(word);
-        double boost = Math.log1p(Math.max(0, learned)) * 1.5;
-        // A character selection is weak evidence of a lasting preference.
-        // Even old, heavily used histories may at most double its weight.
-        if (word.codePointCount(0, word.length()) == 1) boost = Math.min(Math.log(2.0), boost);
-        return Math.log1p(Math.max(0, freq)) + boost;
+        double base = Math.log1p(Math.max(0, freq));
+        if (userLexicon == null) return base;
+        int learned = userLexicon.count(word);
+        if (word.codePointCount(0, word.length()) == 1) {
+            int fromWords = userLexicon.charFromWordCount(word);
+            double eff = Math.max(0, learned) + 0.45 * Math.max(0, fromWords);
+            if (eff <= 0.0) return base;
+            // Bounded relative boost keeps ultra-common top anchors (#1 里/的/是/与) intact,
+            // while softly lifting user-used rarer characters (e.g. "昱" in "yu", or chars
+            // appearing in user-committed words) into the Page 1–2 common band.
+            double boosted = base + Math.min(Math.log(2.0), Math.log1p(eff) * 0.65);
+            if (base < 8.6) {
+                double softFloor = Math.min(8.6, 5.25 + Math.log1p(eff) * 1.50);
+                if (softFloor > boosted) boosted = softFloor;
+            }
+            return boosted;
+        }
+        return base + Math.log1p(Math.max(0, learned)) * 1.5;
     }
 
     private Cand word(Dict.Entry e, double penalty) {
@@ -111,6 +123,12 @@ public final class PinyinEngine {
             bonus += userLexicon.userBigramBonus(contextWord, firstWord);
         }
         return bonus;
+    }
+
+    boolean hasExplicitTransition(String prevWord, String currWord) {
+        if (prevWord == null || prevWord.isEmpty() || currWord == null || currWord.isEmpty()) return false;
+        if (bigramLm != null && bigramLm.isLoaded() && bigramLm.hasExplicit(prevWord, currWord)) return true;
+        return userLexicon != null && userLexicon.userBigramBonus(prevWord, currWord) > 0.0;
     }
 
     double transitionBonus(String prevWord, String currWord, boolean atEnd, String currKey) {
@@ -178,9 +196,10 @@ public final class PinyinEngine {
                         double tb = start == 0
                                 ? contextBonus(hit.word)
                                 : transitionBonus(prev.lastWord, hit.word, end == n, hit.key);
+                        int bg = prev.bigramHits + (start > 0 && hasExplicitTransition(prev.lastWord, hit.word) ? 1 : 0);
                         choices.add(new Cand(prev.word + hit.word, prev.key + hit.key,
                                 prev.score + hit.score - (start == 0 ? 0 : WORD_PENALTY) + tb,
-                                prev, hit.entry));
+                                prev, hit.entry, 0, bg));
                     }
                 }
             }
@@ -423,11 +442,14 @@ public final class PinyinEngine {
             boolean hasCtx = contextText != null && contextText.length() >= 2;
             boolean hasExactWord = !exactEntries.isEmpty();
             boolean longSentence = !result.isEmpty() && result.get(0).word.length() >= 4 && input.length() >= 10;
-            if (hasCtx || (locks.isEmpty() && ((!hasExactWord && input.length() >= 6) || longSentence))) {
+            boolean lockedLongSentence = !locks.isEmpty() && !hasExactWord && input.length() >= 8;
+            if (hasCtx || lockedLongSentence
+                    || (locks.isEmpty() && ((!hasExactWord && input.length() >= 6) || longSentence))) {
                 nnAfter = rerankTop(result, hasCtx, hasExactWord, input.length());
             }
         }
-        pruneIncoherentComposed(result, input.length(), nnAfter);
+        boolean hasStrongExact = hasStrongExactWord(allowedExact);
+        pruneIncoherentComposed(result, input.length(), nnAfter, hasStrongExact);
         if (!result.isEmpty()) {
             Cand top = result.get(0);
             lastTopKey = top.key;
@@ -442,24 +464,29 @@ public final class PinyinEngine {
     }
 
     /**
-     * Removes incoherent multi-word beam salads (e.g. 准备爱和测 / 准备比和册 / 准备吃大颚)
-     * from long composed sentences while preserving top fluent parses, clean 2-word
-     * literal compounds (e.g. 红烧+鳜鱼, 红烧+桂鱼), exact words, and short inputs.
+     * Removes incoherent multi-word beam salads and mechanical single-character substitution
+     * floods (e.g. 傻/沙/纱/砂/鲨/掐 + 情况, 麦/埋/脉 + 东西, 沙+儿+倪匡, 准备+爱+和+测)
+     * across 3+ char composed candidates while preserving exact dictionary words, bigram-attested
+     * collocations, neural-LM-fluent spoken sentences, and clean 2-word literal compounds
+     * (e.g. 红烧+鳜鱼, 红烧+桂鱼).
      */
-    private static void pruneIncoherentComposed(List<Cand> result, int inputLen, double[] nnScores) {
-        if (inputLen < 8 || result.size() <= 2) return;
+    private static void pruneIncoherentComposed(List<Cand> result, int inputLen, double[] nnScores,
+                                                boolean hasStrongExact) {
+        if (inputLen < 6 || result.size() <= 2) return;
         Cand best = result.get(0);
-        // Compare composed (segCount >= 2) candidates ONLY against the best composed
+        // Compare composed (segCount >= 2, len >= 3) candidates ONLY against the best composed
         // candidate — never against a segCount == 1 atomic entry that avoids WORD_PENALTY
-        // (-18.42), otherwise an obscure 4-char exact entry wipes out every valid 2-word phrase.
+        // (-18.42), otherwise an obscure exact entry could distort composed score margins.
         double bestComposedScore = Double.NEGATIVE_INFINITY;
         int bestComposedSegs = Integer.MAX_VALUE;
         int bestComposedMaxSingle = Integer.MAX_VALUE;
+        boolean hasBigramComposed = false;
         for (Cand c : result) {
-            if (c.segCount >= 2 && c.word.length() >= 4) {
+            if (c.segCount >= 2 && c.word.length() >= 3) {
                 if (c.score > bestComposedScore) bestComposedScore = c.score;
                 if (c.segCount < bestComposedSegs) bestComposedSegs = c.segCount;
                 if (c.maxSingleRun < bestComposedMaxSingle) bestComposedMaxSingle = c.maxSingleRun;
+                if (c.bigramHits >= c.segCount - 1) hasBigramComposed = true;
             }
         }
         double bestNn = Double.NEGATIVE_INFINITY;
@@ -469,49 +496,136 @@ public final class PinyinEngine {
                 if (!Double.isNaN(nnScores[i]) && nnScores[i] > bestNn) bestNn = nnScores[i];
             }
         }
-        int maxComposed = inputLen >= 10 ? 10 : 12;
-        List<Cand> kept = new ArrayList<Cand>(Math.min(result.size(), maxComposed + 4));
+        int maxComposed = hasStrongExact ? 3 : (inputLen >= 10 ? 10 : 6);
+        int maxUnattested = hasStrongExact ? 1 : (inputLen >= 10 ? 6 : 3);
+        List<Cand> kept = new ArrayList<Cand>(Math.min(result.size(), maxComposed + 6));
+        Map<String, Integer> unattestedAnchorCount = new HashMap<String, Integer>();
         kept.add(best);
-        int keptComposed = best.segCount >= 2 ? 1 : 0;
+        int keptComposed = (best.segCount >= 2 && best.word.length() >= 3) ? 1 : 0;
+        int keptUnattested = (keptComposed == 1 && best.bigramHits < best.segCount - 1) ? 1 : 0;
+        if (keptUnattested == 1 && best.word.length() == 3) {
+            String anchor = anchorTwoChar(best);
+            if (anchor != null) unattestedAnchorCount.put(anchor, 1);
+        }
         for (int i = 1; i < result.size(); i++) {
             Cand c = result.get(i);
-            if (c.segCount < 2 || c.word.length() < 4) {
+            // Never prune exact dictionary words (segCount <= 1) or short 1-2 char candidates.
+            if (c.segCount < 2 || c.word.length() < 3) {
                 kept.add(c);
                 continue;
             }
-            if (keptComposed >= maxComposed) continue;
-            // 1. Severe single-char fragmentation salad (e.g. 准备+爱+和+测, 准备+吃+大+颚)
-            if (c.maxSingleRun >= 3 && bestComposedMaxSingle <= 1 && c.segCount >= bestComposedSegs + 2) {
-                continue;
-            }
-            // 2. Fragmented 2+ single-char combo trailing a clean multi-char parse
-            if (c.maxSingleRun >= 2 && bestComposedMaxSingle == 0
-                    && c.segCount >= bestComposedSegs + 1 && c.score < bestComposedScore - 3.5) {
-                continue;
-            }
-            // 3. Neural LM fluency outlier: strict (-9.5 nats) for fragmented/3+-word/edited
-            //    salads, conservative (-15.5 nats) for clean 2-word literal compounds so valid
-            //    domain nouns with rarer characters (e.g. 红烧+鳜鱼) are never falsely dropped.
+            // Require every internal word boundary to be bigram-attested so a 3-segment salad
+            // with one incidental pair (e.g. 死->啊 + 情况, 吃->过 + 或) never counts as attested.
+            boolean attested = c.bigramHits >= c.segCount - 1;
+            boolean hasNn = nnScores != null && i < nnScores.length
+                    && !Double.isNaN(nnScores[i]) && bestNn > Double.NEGATIVE_INFINITY;
+            // Never over-prune a candidate that the neural LM judges fluent (within 5.0 nats of top),
+            // since natural spoken Chinese sentences often chain 2-3 single-char function words
+            // (e.g. 你+又+不+知道, 我+再+想想吧, 这+不+挺好的吗).
+            boolean nnFluent = hasNn && nnScores[i] >= bestNn - 5.0;
             boolean cleanTwoWordLiteral = (c.segCount == 2 && c.maxSingleRun == 0 && c.events == 0);
-            double nnCutoff = cleanTwoWordLiteral ? 15.5 : 9.5;
-            if (i >= 2 && nnScores != null && i < nnScores.length
-                    && !Double.isNaN(nnScores[i]) && bestNn > Double.NEGATIVE_INFINITY
-                    && nnScores[i] < bestNn - nnCutoff) {
+
+            int effectiveMax = (attested || nnFluent) ? Math.max(maxComposed, 10) : maxComposed;
+            if (keptComposed >= effectiveMax) continue;
+
+            // 0. Strong exact dictionary word already covers the full input (e.g. 吃火锅, 买东西, 啥意思):
+            //    suppress mechanical composed salads and edited composed guesses behind it.
+            if (hasStrongExact) {
+                if (c.events > 0 && !(attested && nnFluent)) continue;
+                if (!attested && !nnFluent) {
+                    if (!cleanTwoWordLiteral) continue;
+                    if (keptUnattested >= 1) continue;
+                    if (hasNn && nnScores[i] < bestNn - 9.5) continue;
+                    if (bestComposedScore > Double.NEGATIVE_INFINITY && c.score < bestComposedScore - 4.0) continue;
+                }
+            }
+
+            // 1. 3-char mechanical single-char substitution flood (e.g. 傻/沙/纱/砂/鲨/掐 + 情况,
+            //    麦/埋/脉 + 东西, 杀/傻/沙 + 意思): suppress unattested template spam while keeping
+            //    bigram-attested or genuinely fluent alternatives.
+            if (c.word.length() == 3 && !attested) {
+                if (c.events > 0 && !hasNn && keptComposed >= 2) continue;
+                if (hasNn) {
+                    double cutoff3 = c.events > 0 ? 3.2 : 4.2;
+                    if (nnScores[i] < bestNn - cutoff3) continue;
+                }
+                if (hasBigramComposed && bestComposedScore > Double.NEGATIVE_INFINITY
+                        && c.score < bestComposedScore - 3.5) {
+                    continue;
+                }
+                String anchor = anchorTwoChar(c);
+                if (anchor != null) {
+                    int seen = unattestedAnchorCount.containsKey(anchor) ? unattestedAnchorCount.get(anchor) : 0;
+                    int anchorCap = (hasNn && nnScores[i] >= bestNn - 2.5) ? 2 : 1;
+                    if (seen >= anchorCap) continue;
+                }
+            }
+
+            // 2. Severe single-char fragmentation salad (e.g. 准备+爱+和+测, 死+啊+情况, 沙+儿+倪匡)
+            if (!nnFluent && c.maxSingleRun >= 3 && bestComposedMaxSingle <= 1
+                    && c.segCount >= bestComposedSegs + 2 && c.score < bestComposedScore - 4.5) {
                 continue;
             }
-            // 4. Engine score cliff against the best composed path after >= 3 fluent options
-            //    (wider 12.5 margin for clean 2-word literal compounds so cross-boundary high-freq
-            //    T9 collisions like 工商+必须 never erase valid everyday 2-word pairs like 红烧+黑鱼).
-            double scoreCutoff = cleanTwoWordLiteral ? 12.5 : 8.5;
-            if (keptComposed >= 3 && bestComposedScore > Double.NEGATIVE_INFINITY
+            if (!nnFluent && c.maxSingleRun >= 2 && bestComposedMaxSingle == 0
+                    && c.segCount >= bestComposedSegs + 1 && c.score < bestComposedScore - 4.5) {
+                continue;
+            }
+            if (!nnFluent && !attested && c.maxSingleRun >= 2 && c.segCount >= 3
+                    && bestComposedScore > Double.NEGATIVE_INFINITY && c.score < bestComposedScore - 3.0) {
+                continue;
+            }
+
+            // 3. Neural LM fluency outlier: strict for fragmented/3+-word/edited/unattested salads,
+            //    conservative (-15.5 nats, i >= 2) for clean 2-word literal compounds so valid
+            //    domain/brand nouns (e.g. 红烧+鳜鱼, 飞书+文档) are never falsely dropped.
+            if (hasNn && (cleanTwoWordLiteral ? i >= 2 : i >= 1)) {
+                double nnCutoff;
+                if (cleanTwoWordLiteral) {
+                    nnCutoff = 15.5;
+                } else {
+                    nnCutoff = attested ? 9.5 : 7.5;
+                }
+                if (nnScores[i] < bestNn - nnCutoff) continue;
+            }
+
+            // 4. Cap unattested composed candidates (when neither bigram-attested nor NN-fluent)
+            if (!attested && !nnFluent && keptUnattested >= maxUnattested) {
+                continue;
+            }
+
+            // 5. Engine score cliff against the best composed path
+            double scoreCutoff = cleanTwoWordLiteral ? 11.5 : ((attested || c.word.length() >= 4) ? 8.5 : 6.0);
+            int cliffStart = (attested || c.word.length() >= 4) ? 3 : 2;
+            if (keptComposed >= cliffStart && bestComposedScore > Double.NEGATIVE_INFINITY
                     && c.score < bestComposedScore - scoreCutoff) {
                 continue;
             }
+
             kept.add(c);
             keptComposed++;
+            if (!attested) {
+                keptUnattested++;
+                if (c.word.length() == 3) {
+                    String anchor = anchorTwoChar(c);
+                    if (anchor != null) {
+                        int seen = unattestedAnchorCount.containsKey(anchor) ? unattestedAnchorCount.get(anchor) : 0;
+                        unattestedAnchorCount.put(anchor, seen + 1);
+                    }
+                }
+            }
         }
         result.clear();
         result.addAll(kept);
+    }
+
+    /** Returns the 2-char anchor segment of a 3-char 2-segment composed candidate (1+2 or 2+1), or null. */
+    private static String anchorTwoChar(Cand c) {
+        if (c.segCount != 2 || c.entry == null || c.previous == null || c.previous.entry == null) return null;
+        String first = c.previous.entry.word;
+        String second = c.entry.word;
+        if (first.length() == 1 && second.length() == 2) return "S:" + second;
+        if (first.length() == 2 && second.length() == 1) return "P:" + first;
+        return null;
     }
 
     private double[] rerankTop(List<Cand> result, boolean hasCtx, boolean hasExactWord, int inputLen) {
@@ -557,7 +671,8 @@ public final class PinyinEngine {
                 s = c.score + RERANK_PMI_WEIGHT * pmi + RERANK_CTX_DELTA_WEIGHT * delta;
             } else {
                 double delta = Double.isNaN(nn[i]) ? -6.0 : Math.max(-12.0, Math.min(12.0, nn[i] - mean));
-                s = c.score + RERANK_NN_WEIGHT * delta;
+                double nnWeight = (!hasExactWord && inputLen >= 10) ? 1.05 : RERANK_NN_WEIGHT;
+                s = c.score + nnWeight * delta;
             }
             fused[i] = s;
             if (hasExactWord && c.events == 0 && s > topExactFused) topExactFused = s;
@@ -782,8 +897,10 @@ public final class PinyinEngine {
                 if (allowed(e, 0, locks, breaks)) hits.add(word(e, 0));
             pool.addAll(ranked(hits, 200));
         }
-        // Do not bury common syllables such as ni under one-letter m/o hits.
-        for (Cand c : ranked(pool, 200)) result.add(new Prefix(c.word, c.key, c.key.length()));
+        // Preserve distinct (word, consumed-boundary) readings such as 公差/gongcha (7)
+        // vs 公差/gongchai (8) for the split-segment panel while normal candidate bars
+        // still deduplicate by visible word without an extra decode pass.
+        for (Cand c : rankedByBoundary(pool, 200)) result.add(new Prefix(c.word, c.key, c.key.length()));
         return result;
     }
 
@@ -820,6 +937,19 @@ public final class PinyinEngine {
         return result;
     }
 
+    private static List<Cand> rankedByBoundary(List<Cand> candidates, int max) {
+        Map<String, Cand> unique = new HashMap<>();
+        for (Cand c : candidates) {
+            String bucket = c.word + "\0" + c.key.length();
+            Cand old = unique.get(bucket);
+            if (old == null || c.compareTo(old) < 0) unique.put(bucket, c);
+        }
+        List<Cand> result = new ArrayList<>(unique.values());
+        Collections.sort(result);
+        if (result.size() > max) return new ArrayList<>(result.subList(0, max));
+        return result;
+    }
+
     public String lastTopKey() { return lastTopKey; }
     public String keyForCandidate(String word) { return lastKeys.get(word); }
     public List<String> lastTopSyllables() { return new ArrayList<>(lastTopSyllables); }
@@ -848,13 +978,17 @@ public final class PinyinEngine {
         final Cand previous;
         final Dict.Entry entry;
         final int events;
+        final int bigramHits;
         final int segCount;
         final int tailSingleRun;
         final int maxSingleRun;
         Cand(String word, String key, double score, Cand previous, Dict.Entry entry) {
-            this(word, key, score, previous, entry, 0);
+            this(word, key, score, previous, entry, 0, previous == null ? 0 : previous.bigramHits);
         }
         Cand(String word, String key, double score, Cand previous, Dict.Entry entry, int events) {
+            this(word, key, score, previous, entry, events, previous == null ? 0 : previous.bigramHits);
+        }
+        Cand(String word, String key, double score, Cand previous, Dict.Entry entry, int events, int bigramHits) {
             this.word = word;
             this.key = key;
             this.lastWord = entry != null ? entry.word : word;
@@ -862,6 +996,7 @@ public final class PinyinEngine {
             this.previous = previous;
             this.entry = entry;
             this.events = events;
+            this.bigramHits = bigramHits;
             if (entry != null) {
                 int prevSeg = previous == null ? 0 : previous.segCount;
                 int prevTail = previous == null ? 0 : previous.tailSingleRun;

@@ -1,0 +1,12 @@
+{
+  "edition": "MiniIME-1.36.0-PlanA-CleanRoom",
+  "english_source": "SCOWL en_US 2020.12.07 (MIT-like) via tools/lexicon/english-spelling/",
+  "english_total_words": 40415,
+  "english_sha256": "8a46afb2ec8a0a45dc8167087e7826de80e886515fd1aeaa3f028cc3370aef10",
+  "mixed_source": "Project-authored tools/lexicon/mixed-curated.tsv",
+  "mixed_total_words": 140,
+  "mixed_sha256": "8f19e9b81ae7695d49595632298c296f0948367a5125ce4fa5988984e0113204",
+  "spelling_dic_sha256": "f0b1a234bd178bdd01875b2a392a9647f888b8fe879f79c52aae62c2759b3647",
+  "spelling_aff_sha256": "e746c882dd6f303c2c46e7452804b9201115a6942cfeb15f18f8edf774d2e24e",
+  "stocks_status": "removed (empty clean-room stub; no open-data license on exchange tables)"
+}

@@ -41,6 +41,7 @@ shasum -a 256 -c MiniIME-<version>.apk.sha256
 
 | 版本 | 日期 | versionCode | 大小 | 下载 | 说明 |
 |---|---|---:|---:|---|---|
+| 1.41.1 | 2026-12-05 | 63 | 12.6 MB | [APK](1.41.1/MiniIME-1.41.1.apk) | [更新日志](../CHANGELOG.md) |
 | 1.34.0 | 2026-12-02 | 47 | 14.7 MB | [APK](1.34.0/MiniIME-1.34.0.apk) | [迭代说明](../docs/iterations/ITERATION-1.34.0.md) |
 
 ## 添加新版本

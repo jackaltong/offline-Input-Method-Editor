@@ -17,6 +17,9 @@ Training Data Sources & Attribution:
    - License: Skywork Community License (commercial use supported without separate
      application; requires compliance with applicable laws, third-party IPR, and
      online-service security compliance obligations where applicable).
+   - Full official license text bundled alongside at:
+     tools/lexicon/licenses/Skywork-Community-License.pdf
+     (packaged in APK at assets/licenses/Skywork-Community-License.pdf).
 2. Self-authored synthetic IME / finance / daily-chat short sentences (1,138,084 chars):
    - Project-authored original templates; no third-party copyrighted text.
 3. Stage-3 domain tuning with MiniIME project lexicon (tools/lexicon/*.tsv):

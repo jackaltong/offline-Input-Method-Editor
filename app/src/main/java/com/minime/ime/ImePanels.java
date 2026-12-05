@@ -49,16 +49,30 @@ final class ImePanels {
         LinearLayout root = column(c);
         root.setBackgroundColor(KeyboardTheme.load(c).background);
         LinearLayout header = row(c, root);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
         Button returnButton = button(c, header, "‹ 返回键盘", back);
-        returnButton.setTextSize(13);
+        returnButton.setTextSize(12.5f);
+        returnButton.setSingleLine(true);
+        returnButton.setPadding(dp(c, 10), 0, dp(c, 10), 0);
+        LinearLayout.LayoutParams retLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(c, 40));
+        retLp.setMargins(0, dp(c, 2), dp(c, 4), dp(c, 2));
+        returnButton.setLayoutParams(retLp);
         TextView heading = text(c, header, title);
-        heading.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.RIGHT);
+        heading.setTextSize(14);
+        heading.setSingleLine(true);
+        heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        heading.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.END);
         heading.setTypeface(null, android.graphics.Typeface.BOLD);
-        heading.setLayoutParams(new LinearLayout.LayoutParams(0, dp(c, 54), 1.4f));
+        heading.setPadding(dp(c, 4), 0, dp(c, 6), 0);
+        heading.setLayoutParams(new LinearLayout.LayoutParams(0, dp(c, 42), 1f));
         if (c instanceof ImeService) {
             Button hide = button(c, header, "↓", () -> ((ImeService)c).onHideKeyboard());
-            hide.setTextSize(23); hide.setContentDescription("隐藏键盘");
-            hide.setLayoutParams(new LinearLayout.LayoutParams(dp(c, 44), dp(c, 48)));
+            hide.setTextSize(21); hide.setContentDescription("隐藏键盘");
+            hide.setPadding(0, 0, 0, 0);
+            LinearLayout.LayoutParams hideLp = new LinearLayout.LayoutParams(dp(c, 40), dp(c, 40));
+            hideLp.setMargins(dp(c, 2), dp(c, 2), 0, dp(c, 2));
+            hide.setLayoutParams(hideLp);
         }
         ScrollView scroll = new ScrollView(c);
         scroll.setFillViewport(false);
@@ -89,7 +103,8 @@ final class ImePanels {
     }
     static View settings(Context c, KeyboardTheme theme, Runnable apply, Runnable back,
                          Runnable clear, Runnable editing, Runnable chooseBackground,
-                         Runnable reloadBackground, Runnable onAiRerankChanged) {
+                         Runnable reloadBackground, Runnable onAiRerankChanged,
+                         Runnable onFrequentHintChanged, Runnable onKeepScreenOnChanged) {
         LinearLayout body = column(c);
         body.setPadding(0, 0, 0, 0);
         final View[] root = {null};
@@ -134,6 +149,24 @@ final class ImePanels {
             prefs.edit().putBoolean("ai_rerank", enabled).apply();
             aiRerank.setText(enabled ? "本地 AI 重排 · 已开启" : "本地 AI 重排 · 已关闭");
             if (onAiRerankChanged != null) onAiRerankChanged.run();
+        });
+        Button freqHint = button(c, experience,
+                prefs.getBoolean("frequent_hint_pulse", true)
+                        ? "自用高频词辅助提醒 · 已开启" : "自用高频词辅助提醒 · 已关闭", () -> {});
+        freqHint.setOnClickListener(v -> {
+            boolean enabled = !prefs.getBoolean("frequent_hint_pulse", true);
+            prefs.edit().putBoolean("frequent_hint_pulse", enabled).apply();
+            freqHint.setText(enabled ? "自用高频词辅助提醒 · 已开启" : "自用高频词辅助提醒 · 已关闭");
+            if (onFrequentHintChanged != null) onFrequentHintChanged.run();
+        });
+        Button keepScreenOn = button(c, experience,
+                prefs.getBoolean("keep_screen_on", true)
+                        ? "唤起时屏幕常亮 · 已开启" : "唤起时屏幕常亮 · 已关闭", () -> {});
+        keepScreenOn.setOnClickListener(v -> {
+            boolean enabled = !prefs.getBoolean("keep_screen_on", true);
+            prefs.edit().putBoolean("keep_screen_on", enabled).apply();
+            keepScreenOn.setText(enabled ? "唤起时屏幕常亮 · 已开启" : "唤起时屏幕常亮 · 已关闭");
+            if (onKeepScreenOnChanged != null) onKeepScreenOnChanged.run();
         });
         button(c, experience, "文本编辑  ›", editing);
         TextView preview = text(c, appearance, "你好     世界     空格");
@@ -221,7 +254,7 @@ final class ImePanels {
                 });
             }
         }
-        TextView skinNote = text(c, background, "动态特效皮肤 · 离线零耗电（选动态皮肤时自动隐藏本地照片）");
+        TextView skinNote = text(c, background, "动态特效皮肤（选动态皮肤时自动隐藏本地照片）");
         skinNote.setTextSize(13);
         final Button[] skinButtons = new Button[DynamicSkinRenderer.SKIN_IDS.length];
         Runnable updateSkinLabels = () -> {

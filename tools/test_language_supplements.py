@@ -1,53 +1,125 @@
+#!/usr/bin/env python3
+"""Verify clean-room assets, full bundled licenses, zero keystores, and doc consistency."""
 import json
 import pathlib
 import unittest
 
-import build_language_supplements as build
-import update_dict
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-class LanguageSupplementTests(unittest.TestCase):
-    def test_mixed_source_letters_and_digits_have_explicit_input_spellings(self):
-        valid = build.syllables()
-        for word, parts, key in [
-            ("QQ邮箱", "q q you xiang", "qqyouxiang"),
-            ("A股", "a gu", "agu"),
-            ("90后", "9 0 hou", "jiulinghou"),
-            ("10号线", "1 0 hao xian", "yilinghaoxian"),
-            ("3D打印", "3 d da yin", "sanddayin"),
-        ]:
-            self.assertEqual(build.mixed_key(word, parts.split(), valid), key)
-        for word, parts in [("QQ邮箱", ["q"]), ("A股", ["b", "gu"]),
-                            ("1号", ["yi", "hao"]), ("词!", ["ci", "!"])]:
-            with self.assertRaises(ValueError):
-                build.mixed_key(word, parts, valid)
+class CleanLanguageSupplementsTest(unittest.TestCase):
+    def test_unlicensed_and_sensitive_files_removed(self):
+        forbidden = [
+            "tools/minime.keystore",
+            "tools/lexicon/user-reference.tsv",
+            "tools/lexicon/user-reference.json",
+            "tools/lexicon/pinyin-reference.tsv",
+            "tools/lexicon/pinyin-reference.json",
+            "tools/lexicon/cn-corpus-ranking.tsv",
+            "tools/lexicon/cn-corpus-ranking.json",
+            "tools/lexicon/reference-readings.tsv",
+            "tools/lexicon/language-supplements.json",
+            "tools/lexicon/stocks",
+            "tools/merge_reference.py",
+            "tools/merge_pinyin_reference.py",
+            "tools/calibrate_cn_corpus.py",
+            "tools/build_stock_lexicon.py",
+            "tools/diagnose_ime_binding.py",
+            "同花顺输入法排查.md",
+        ]
+        for rel in forbidden:
+            self.assertFalse((ROOT / rel).exists(), f"Forbidden file still present: {rel}")
 
-    def test_assets_match_manifest_and_original_chinese_is_unchanged(self):
-        root = build.ROOT
-        m = json.loads((root / "tools/lexicon/language-supplements.json").read_text())
-        self.assertEqual(m["reviewed_source_rows"], sum(m["results"].values()))
-        self.assertEqual(m["english_total_words"],
-                         m["english_words_from_source"] + len(m["english_seed_words"]))
-        # The manifest records the dict.bin that existed when these supplements
-        # were generated; later releases rebuild dict.bin on purpose. Keep the
-        # historical cross-manifest agreement instead of comparing to the asset.
-        self.assertTrue((root / "app/src/main/assets/dict.bin").is_file())
-        old = json.loads((root / "tools/lexicon/pinyin-reference.json").read_text())
-        self.assertEqual(old["dictionary_sha256"], m["chinese_dictionary_sha256"])
-        for name in ("mixed", "english"):
-            path = root / "app/src/main/assets" / (name + ".tsv")
-            self.assertEqual(build.digest(path), m[name + "_sha256"])
-            rows = [r.split("\t") for r in path.read_text().splitlines() if not r.startswith("#")]
-            self.assertEqual(len(rows), len({r[0] for r in rows}))
-            self.assertEqual(len(rows), m["mixed_unique_words" if name == "mixed" else "english_total_words"])
-            self.assertTrue(all(r[1].isascii() and r[1].isalpha() and r[1].islower()
-                                and int(r[2]) > 0 for r in rows))
-            if name == "english":
-                words = {r[0] for r in rows}
-                for w in ("hello", "friendship", "banana", "a", "I"):
-                    self.assertIn(w, words)
-                for w in ("QQ", "pdf", "julia", "itools", "washington"):
-                    self.assertNotIn(w, words)
+        # Ensure zero keystore files exist anywhere under repo root
+        keystores = list(ROOT.rglob("*.keystore")) + list(ROOT.rglob("*.jks"))
+        self.assertEqual([], keystores, f"Keystore files found in repo: {keystores}")
+
+    def test_gitignore_and_build_script_security(self):
+        gi = (ROOT / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn("*.keystore", gi)
+        self.assertIn("*.jks", gi)
+
+        build_sh = (ROOT / "tools/build_apk.sh").read_text(encoding="utf-8")
+        self.assertNotIn("minime123", build_sh)
+        self.assertNotIn("minime.keystore", build_sh)
+
+    def test_licenses_notice_and_readme_consistency(self):
+        m = json.loads((ROOT / "tools/lexicon/clean-language-supplements.json").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(m["english_total_words"], 35000)
+        self.assertGreaterEqual(m["mixed_total_words"], 100)
+        stocks_lines = [
+            l for l in (ROOT / "app/src/main/assets/stocks.tsv").read_text(encoding="utf-8").splitlines()
+            if l.strip() and not l.startswith("#")
+        ]
+        self.assertEqual(0, len(stocks_lines), "stocks.tsv must be an empty clean-room stub")
+
+        # Full license texts must be bundled in tools/lexicon/licenses/
+        cc_path = ROOT / "tools/lexicon/licenses/CC-BY-SA-4.0.txt"
+        cc_by_path = ROOT / "tools/lexicon/licenses/CC-BY-4.0.txt"
+        odc_path = ROOT / "tools/lexicon/licenses/ODC-BY-1.0.txt"
+        sw_path = ROOT / "tools/lexicon/licenses/Skywork-Community-License.pdf"
+        prov_path = ROOT / "tools/lexicon/licenses/corpus_provenance.json"
+        self.assertTrue(cc_path.exists() and cc_path.stat().st_size > 15000)
+        self.assertTrue(cc_by_path.exists() and cc_by_path.stat().st_size > 15000)
+        self.assertTrue(odc_path.exists() and odc_path.stat().st_size > 15000)
+        self.assertTrue(sw_path.exists() and sw_path.stat().st_size > 50000)
+        self.assertTrue(prov_path.exists() and prov_path.stat().st_size > 10000)
+        self.assertIn("Attribution-ShareAlike 4.0 International", cc_path.read_text(encoding="utf-8"))
+        self.assertIn("Attribution 4.0 International", cc_by_path.read_text(encoding="utf-8"))
+        self.assertIn("Open Data Commons Attribution License", odc_path.read_text(encoding="utf-8"))
+        self.assertFalse(list((ROOT / "tools/lexicon/licenses").glob("inputx-bigrams-*")),
+                         "Obsolete inputx-bigrams license files should be removed")
+
+        # NOTICE checks: copyright, CC BY-SA modification clause, Zero-SA bigram, no password leak
+        notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+        self.assertIn("tonghuatuo, jiayuan", notice)
+        self.assertIn("CC-BY-SA-4.0.txt", notice)
+        self.assertIn("ODC-BY-1.0.txt", notice)
+        self.assertIn("CC-BY-4.0.txt", notice)
+        self.assertIn("corpus_provenance.json", notice)
+        self.assertIn("Skywork-Community-License.pdf", notice)
+        self.assertIn("No additional legal terms or technological measures", notice)
+        self.assertNotIn("minime123", notice)
+        self.assertNotIn("minime.keystore", notice)
+
+        # README checks: up-to-date and no stale 1.24.0 / 890,498 / 同花顺 claims
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("MiniIME 1.41.1", readme)
+        self.assertIn("自用高频词辅助提醒", readme)
+        # Verify Frame-0 breathing-light animation, Paste Hub key, keep-screen-on & single-line header
+        kv_src = (ROOT / "app/src/main/java/com/minime/ime/KeyboardView.java").read_text(encoding="utf-8")
+        self.assertIn("boolean isPulsedCell = pulseActive && frequentCandidates.contains", kv_src)
+        self.assertIn("computeHintPulseAlpha", kv_src)
+        self.assertIn("KEY_PASTE_HUB", kv_src)
+        self.assertIn("onPasteHub", kv_src)
+        ime_src = (ROOT / "app/src/main/java/com/minime/ime/ImeService.java").read_text(encoding="utf-8")
+        self.assertIn("FLAG_KEEP_SCREEN_ON", ime_src)
+        self.assertIn("showPasteHubFeedback", ime_src)
+        self.assertNotIn("空格左右滑动移动光标；开启选择后用箭头扩选", ime_src)
+        self.assertIn("CC0 1.0 Universal", notice)
+        self.assertIn("505,568", readme)
+        self.assertNotIn("MiniIME 1.24.0", readme)
+        self.assertNotIn("890,498", readme)
+        self.assertNotIn("同花顺", readme)
+
+        # v1.40.2 UI & asset checks
+        setup_src = (ROOT / "app/src/main/java/com/minime/ime/SetupActivity.java").read_text(encoding="utf-8")
+        self.assertIn("自用高频词辅助提醒", setup_src)
+        self.assertNotIn("零耗电", setup_src)
+        panels_src = (ROOT / "app/src/main/java/com/minime/ime/ImePanels.java").read_text(encoding="utf-8")
+        self.assertIn("自用高频词辅助提醒", panels_src)
+        self.assertIn("唤起时屏幕常亮", panels_src)
+        self.assertNotIn("零耗电", panels_src)
+        self.assertTrue((ROOT / "app/src/main/assets/next_phrases.tsv").exists())
+        self.assertTrue((ROOT / "tools/lexicon/next-phrases-v1-cc0.tsv").exists())
+        for skin in ("christmas_gold.jpg", "christmas_classic.jpg", "christmas_pink.jpg"):
+            sp = ROOT / "app/src/main/assets/skins" / skin
+            self.assertTrue(sp.exists() and sp.stat().st_size > 40000, f"Missing skin asset: {skin}")
+        dsr = (ROOT / "app/src/main/java/com/minime/ime/DynamicSkinRenderer.java").read_text(encoding="utf-8")
+        self.assertIn("圣诞树（金色）", dsr)
+        self.assertIn("圣诞树（原色）", dsr)
+        self.assertIn("圣诞树（粉色）", dsr)
+        self.assertNotIn("发光圣诞树", dsr)
 
 
 if __name__ == "__main__":

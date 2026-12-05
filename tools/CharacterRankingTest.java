@@ -104,6 +104,53 @@ public final class CharacterRankingTest {
             reloaded.learn("理", "li"); engine.setUserLexicon(reloaded);
             List<String> after = texts(engine.leadingCharacters("54", "li"));
             check(after.indexOf("理") < before.indexOf("理"), "bounded learning still improves rank");
+
+            // v1.40.0: personal single-char & word-constituent-char boosting ("yu" -> "昱")
+            reloaded.clear();
+            engine.setUserLexicon(null);
+            List<String> yuFresh = engine.candidates("yu", 160, Dict.MODE_FULL);
+            int yuBaseRank = yuFresh.indexOf("昱");
+            check(yuBaseRank >= 40, "昱 starts deep in fresh yu list (rank=" + yuBaseRank + ")");
+            check("与".equals(yuFresh.get(0)), "fresh yu #1 is 与");
+
+            // (a) Using multi-char words containing "昱" lifts "昱" noticeably forward
+            reloaded.learn("昱辰", "yuchen");
+            reloaded.learn("明昱", "mingyu");
+            reloaded.flush();
+            reloaded.load();
+            engine.setUserLexicon(reloaded);
+            List<String> yuFromWords = engine.candidates("yu", 160, Dict.MODE_FULL);
+            int yuWordRank = yuFromWords.indexOf("昱");
+            check(reloaded.charFromWordCount("昱") == 2, "charFromWordCount persists across reload");
+            check(reloaded.isPersonalFrequent("昱"), "word-reinforced char qualifies for frequent hint");
+            check(yuWordRank >= 0 && yuWordRank < 30 && yuWordRank < yuBaseRank,
+                    "word-constituent char 昱 moves forward (" + yuBaseRank + " -> " + yuWordRank + ")");
+            check("与".equals(yuFromWords.get(0)), "yu #1 remains 与 after word learning");
+
+            // (b) Selecting "昱" directly multiple times lifts it into Page 1 (top-12)
+            for (int i = 0; i < 3; i++) reloaded.learn("昱", "yu");
+            List<String> yuDirect = engine.candidates("yu", 160, Dict.MODE_FULL);
+            int yuDirectRank = yuDirect.indexOf("昱");
+            check(yuDirectRank >= 0 && yuDirectRank < 12 && yuDirectRank < yuWordRank,
+                    "repeated direct selection lifts 昱 into top-12 (" + yuWordRank + " -> " + yuDirectRank + ")");
+            check("与".equals(yuDirect.get(0)), "yu #1 still remains 与 even after repeated 昱 selections");
+
+            // (c) Single direct selection of a char immediately qualifies for frequent hint,
+            // while multi-char words require >= 2 selections to avoid noisy flashing.
+            UserLexicon singleCheck = new UserLexicon(Files.createTempDirectory("minime-hint-thresh").toFile());
+            singleCheck.learn("昱", "yu");
+            check(singleCheck.isPersonalFrequent("昱"), "1x direct single-char selection qualifies for hint");
+            singleCheck.learn("测试词", "ceshici");
+            check(!singleCheck.isPersonalFrequent("测试词"), "1x multi-char word does not spam hint");
+            singleCheck.learn("测试词", "ceshici");
+            check(singleCheck.isPersonalFrequent("测试词"), "2x multi-char word qualifies for hint");
+
+            // (d) Undo rollback restores charFromWordCount cleanly
+            UserLexicon.LearnReceipt rec = reloaded.learnCommit(
+                    "昱辉", "yuhui", "", "", "", true, false, false, null, null);
+            check(reloaded.charFromWordCount("昱") == 3, "learnCommit increments charFromWordCount");
+            reloaded.rollback(rec);
+            check(reloaded.charFromWordCount("昱") == 2, "rollback restores charFromWordCount");
         } finally {
             for (File f : dir.toFile().listFiles()) f.delete();
             Files.deleteIfExists(dir);

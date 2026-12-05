@@ -1,0 +1,58 @@
+# Project-authored Mandarin polyphonic single-character minority-reading ceilings.
+# Because wordfreq.tsv provides total character frequency across all readings,
+# minority readings of high-frequency function/polyphonic characters would otherwise
+# hijack unrelated syllables (e.g. 给/ji hijacking T9 "54" ahead of 里/li, or 的/di
+# ahead of 地/di and 第/di). These are purely editorial ranking bounds, not copied
+# from any external frequency table.
+# word	pinyin	operation	weight	reason
+的	di	cap	4000	editorial-minority-reading
+了	liao	cap	2500	editorial-minority-reading
+给	ji	cap	2000	editorial-minority-reading
+都	du	cap	4000	editorial-minority-reading
+会	kuai	cap	1500	editorial-minority-reading
+和	huo	cap	2000	editorial-minority-reading
+和	he	floor	100000	editorial-primary-reading
+着	zhao	cap	1500	editorial-minority-reading
+着	zhuo	cap	1500	editorial-minority-reading
+还	huan	cap	2500	editorial-minority-reading
+没	mo	cap	1200	editorial-minority-reading
+得	dei	cap	1000	editorial-minority-reading
+行	hang	cap	1500	editorial-minority-reading
+重	chong	cap	1500	editorial-minority-reading
+降	xiang	cap	200	editorial-minority-reading
+角	jue	cap	400	editorial-minority-reading
+觉	jiao	cap	200	editorial-minority-reading
+落	la	cap	150	editorial-minority-reading
+称	chen	cap	1200	editorial-minority-reading
+省	xing	cap	500	editorial-minority-reading
+率	shuai	cap	600	editorial-minority-reading
+模	mu	cap	100	editorial-minority-reading
+提	di	cap	120	editorial-minority-reading
+扎	za	cap	150	editorial-minority-reading
+恶	wu	cap	350	editorial-minority-reading
+强	jiang	cap	150	editorial-minority-reading
+差	chai	cap	120	editorial-minority-reading
+参	shen	cap	60	editorial-minority-reading
+便	pian	cap	600	editorial-minority-reading
+传	zhuan	cap	100	editorial-minority-reading
+仔	zai	cap	100	editorial-minority-reading
+亲	qing	cap	50	editorial-minority-reading
+色	shai	cap	50	editorial-minority-reading
+膀	pang	cap	20	editorial-minority-reading
+这	zhei	cap	800	editorial-minority-reading
+哪	nei	cap	400	editorial-minority-reading
+呢	ni	cap	150	editorial-minority-reading
+红	gong	cap	100	editorial-minority-reading
+单	shan	cap	200	editorial-minority-reading
+查	zha	cap	100	editorial-minority-reading
+区	ou	cap	100	editorial-minority-reading
+仇	qiu	cap	200	editorial-minority-reading
+解	xie	cap	150	editorial-minority-reading
+朴	piao	cap	150	editorial-minority-reading
+盖	ge	cap	100	editorial-minority-reading
+卡	qia	cap	200	editorial-minority-reading
+阿	e	cap	100	editorial-minority-reading
+否	pi	cap	50	editorial-minority-reading
+说	shui	cap	100	editorial-minority-reading
+车	ju	cap	100	editorial-minority-reading
+石	dan	cap	100	editorial-minority-reading

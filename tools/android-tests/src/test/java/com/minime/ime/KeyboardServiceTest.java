@@ -2627,6 +2627,73 @@ private static android.widget.Button button(View root, String prefix) {
         service.onPage(KeyboardView.PAGE_SYMBOLS); snapshot("release-symbols", font);
     }
 
+    @Test public void manualPrefixNeverSwallowsRemainderAndSplitPanelKeepsBoundaries() throws Exception {
+        // 1. 74243 -> lock shai -> pick 晒 -> raw remainder MUST be "3" -> pick 饿 -> "晒饿"
+        type("74243");
+        service.onSideReading("shai");
+        choose("晒");
+        assertEquals("3", get(service, "composing").toString());
+        choose("饿");
+        assertEquals("晒饿", editor.getText().toString());
+        assertEquals("", get(service, "composing").toString());
+
+        // 2. 242 -> c -> 差 consumes 1 key leaving "42"; ch -> 差 consumes 2 keys leaving "2"
+        editor.setText("");
+        type("242");
+        service.onSideReading("c");
+        choose("差");
+        assertEquals("42", get(service, "composing").toString());
+        service.onClearInput();
+        editor.setText("");
+        type("242");
+        service.onSideReading("ch");
+        choose("差");
+        assertEquals("2", get(service, "composing").toString());
+
+        // 3. Punctuation exits manual picker and commits whole composition once
+        service.onClearInput();
+        editor.setText("");
+        type("242");
+        service.onSideReading("c");
+        service.onChar('，');
+        assertEquals("差，", editor.getText().toString());
+        assertEquals("", get(service, "composing").toString());
+
+        // 4. Ordinary whole-word commit ("nihao" -> "你好") still commits all keys once
+        editor.setText("");
+        type("64426");
+        choose("你好");
+        assertEquals("你好", editor.getText().toString());
+        assertEquals("", get(service, "composing").toString());
+
+        // 5. Full pinyin "gongchaia": split panel exposes both gongcha(ia) and gongchai(a),
+        //    while normal candidate bar never duplicates "公差".
+        service.chooseKeyboard(true, false);
+        editor.setText("");
+        type("gongchaia");
+        List<?> bar = (List<?>)get(service, "candidates");
+        int barGongchaCount = 0;
+        for (Object item : bar) if ("公差".equals(item)) barGongchaCount++;
+        assertTrue(barGongchaCount <= 1);
+
+        service.onPrefixPanel();
+        View panel = (View)get(service, "activePanel");
+        assertNotNull(panel);
+        android.widget.Button bCha = button(panel, "gongcha  → 剩余 ia");
+        android.widget.Button bChai = button(panel, "gongchai  → 剩余 a");
+        assertNotNull(bCha);
+        assertNotNull(bChai);
+        bCha.performClick();
+        assertEquals("ia", get(service, "composing").toString());
+
+        service.onClearInput();
+        editor.setText("");
+        type("gongchaia");
+        service.onPrefixPanel();
+        button((View)get(service, "activePanel"), "gongchai  → 剩余 a").performClick();
+        assertEquals("a", get(service, "composing").toString());
+    }
+
     private void snapshot(String name, android.graphics.Typeface font) throws Exception {
         snapshot(name, font, 360);
     }

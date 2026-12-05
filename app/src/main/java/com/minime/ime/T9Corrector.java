@@ -451,9 +451,10 @@ public final class T9Corrector {
                         double tb = start == 0
                                 ? engine.contextBonus(h.word)
                                 : engine.transitionBonus(p.lastWord, h.word, end == n, h.key);
+                        int bg = p.bigramHits + (start > 0 && engine.hasExplicitTransition(p.lastWord, h.word) ? 1 : 0);
                         choices.add(new PinyinEngine.Cand(
                                 p.word + h.word, p.key + h.key,
-                                p.score + h.score - wp + tb, p, h.entry, ev));
+                                p.score + h.score - wp + tb, p, h.entry, ev, bg));
                     }
                 }
             }

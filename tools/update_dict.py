@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply maintained phrases and the bundled open-lexicon expansion to MIME1."""
+"""Apply maintained clean-room phrases and open-lexicon expansions to MIME1."""
 import argparse
 import pathlib
 import struct
@@ -7,58 +7,142 @@ import struct
 SUPPLEMENT = pathlib.Path(__file__).with_name("colloquial.tsv")
 EXPANSION = pathlib.Path(__file__).with_name("lexicon") / "expanded.tsv"
 INPUT_EDITING = pathlib.Path(__file__).with_name("lexicon") / "input-and-editing.tsv"
+BIGRAM_SUPPLEMENT = pathlib.Path(__file__).with_name("lexicon") / "bigram-supplement.tsv"
 FINANCIAL = pathlib.Path(__file__).with_name("lexicon") / "financial-supplement.tsv"
 FINANCIAL_VOCABULARY = pathlib.Path(__file__).with_name("lexicon") / "financial-vocabulary.tsv"
 FINANCIAL_RANKING = pathlib.Path(__file__).with_name("lexicon") / "financial-ranking.tsv"
 FINANCIAL_READINGS = pathlib.Path(__file__).with_name("lexicon") / "financial-reading-corrections.tsv"
 FREQUENCIES = pathlib.Path(__file__).with_name("lexicon") / "wordfreq.tsv"
-USER_REFERENCE = pathlib.Path(__file__).with_name("lexicon") / "user-reference.tsv"
-PINYIN_REFERENCE = pathlib.Path(__file__).with_name("lexicon") / "pinyin-reference.tsv"
-RANKING_REFERENCE = pathlib.Path(__file__).with_name("lexicon") / "cn-corpus-ranking.tsv"
+FINEWEB_MULTI_FREQ = pathlib.Path(__file__).with_name("lexicon") / "fineweb-wordfreq-multi.tsv"
+FINEWEB_NEWWORDS = pathlib.Path(__file__).with_name("lexicon") / "fineweb-newwords.tsv"
+EDITORIAL_RANKING = pathlib.Path(__file__).with_name("lexicon") / "editorial-ranking.tsv"
 CONVERSATION_REFERENCE = pathlib.Path(__file__).with_name("lexicon") / "conversation-ranking.tsv"
 EVERYDAY_LIFE = pathlib.Path(__file__).with_name("lexicon") / "everyday-life.tsv"
+COLLOQUIAL_PATTERNS = pathlib.Path(__file__).with_name("lexicon") / "colloquial-patterns.tsv"
+POLYPHONIC_CORRECTIONS = pathlib.Path(__file__).with_name("lexicon") / "polyphonic-corrections.tsv"
 
 
-def ranking_rules():
-    for source in [RANKING_REFERENCE, CONVERSATION_REFERENCE]:
-        for line in source.read_text(encoding="utf-8").splitlines():
-            if not line or line.startswith("#"):
-                continue
-            word, key, operation, weight, *_ = line.split("\t")
-            if operation not in ("floor", "cap") or not 0 < int(weight) <= 1000000:
-                raise ValueError("Invalid corpus ranking rule")
-            yield word, key, operation, int(weight)
-
-
-def apply_everyday_life(records):
-    if not EVERYDAY_LIFE.exists():
+def apply_editorial_ranking(records):
+    if not EDITORIAL_RANKING.exists():
         return records
-    for line in EVERYDAY_LIFE.read_text(encoding="utf-8").splitlines():
+    for line in EDITORIAL_RANKING.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        word, key, operation, weight, *_ = line.split("\t")
+        if operation not in ("floor", "cap") or not 0 < int(weight) <= 1000000:
+            raise ValueError(f"Invalid editorial ranking rule: {line}")
+        if (word, key) not in records:
+            continue
+        old = records[word, key]
+        records[word, key] = max(old, int(weight)) if operation == "floor" else min(old, int(weight))
+    return records
+
+
+def apply_conversation_ranking(records, frequencies=None):
+    if not CONVERSATION_REFERENCE.exists():
+        return records
+    freqs = frequencies or {}
+    for line in CONVERSATION_REFERENCE.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        word, key, operation, weight, *_ = line.split("\t")
+        if (operation not in ("floor", "cap") or not key.isascii() or not key.isalpha()
+                or not key.islower() or not 0 < int(weight) <= 1000000):
+            raise ValueError(f"Invalid conversation ranking rule: {line}")
+        w = int(weight)
+        if operation == "floor":
+            records[word, key] = max(records.get((word, key), 0), freqs.get(word, 0), w)
+        elif (word, key) in records:
+            records[word, key] = min(records[word, key], w)
+    return records
+
+
+def _apply_floor_table(path, records, frequencies=None):
+    if not path.exists():
+        return records
+    freqs = frequencies or {}
+    for line in path.read_text(encoding="utf-8").splitlines():
         if not line or line.startswith("#"):
             continue
         word, key, op, weight, *_ = line.split("\t")
         if op != "floor" or not key.isascii() or not key.isalpha() or not key.islower():
-            raise ValueError(f"invalid everyday-life rule: {line}")
+            raise ValueError(f"invalid floor rule in {path.name}: {line}")
         floor = int(weight)
         if not 0 < floor <= 1000000:
-            raise ValueError(f"invalid everyday-life weight: {weight}")
-        records[word, key] = max(records.get((word, key), 0), floor)
+            raise ValueError(f"invalid weight in {path.name}: {weight}")
+        records[word, key] = max(records.get((word, key), 0), freqs.get(word, 0), floor)
     return records
 
 
-def apply_ranking(records):
-    for word, key, operation, weight in ranking_rules():
-        if (word, key) not in records:
+def apply_everyday_life(records, frequencies=None):
+    return _apply_floor_table(EVERYDAY_LIFE, records, frequencies)
+
+
+def apply_colloquial_patterns(records, frequencies=None):
+    return _apply_floor_table(COLLOQUIAL_PATTERNS, records, frequencies)
+
+
+def apply_polyphonic_corrections(records, frequencies):
+    if not POLYPHONIC_CORRECTIONS.exists():
+        return records
+    max_by_word = {}
+    for (w, _), f in records.items():
+        if f > max_by_word.get(w, 0):
+            max_by_word[w] = f
+    adds = []
+    removes = []
+    for line in POLYPHONIC_CORRECTIONS.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
             continue
-        old = records[word, key]
-        records[word, key] = max(old, weight) if operation == "floor" else min(old, weight)
+        word, key, op, *_ = line.split("\t")
+        if op not in ("add", "remove") or not key.isascii() or not key.isalpha() or not key.islower():
+            raise ValueError(f"invalid polyphonic correction: {line}")
+        if op == "add":
+            adds.append((word, key))
+        else:
+            removes.append((word, key))
+    for word, key in adds:
+        w = max(records.get((word, key), 0), max_by_word.get(word, 0), frequencies.get(word, 0), 32)
+        records[word, key] = w
+    for word, key in removes:
+        records.pop((word, key), None)
     return records
 
 
 def corpus_frequencies():
-    return {word: int(weight) for word, weight in
-            (line.split("\t") for line in FREQUENCIES.read_text(encoding="utf-8").splitlines()
-             if line and not line.startswith("#"))}
+    freqs = {word: int(weight) for word, weight in
+             (line.split("\t") for line in FREQUENCIES.read_text(encoding="utf-8").splitlines()
+              if line and not line.startswith("#"))}
+    # Blend modern 2022-2024 multi-character corpus frequencies (FineWeb-2 ODC-By 1.0 +
+    # OPUS-OpenSubtitles CC BY 4.0) while preserving calibrated single-character token ranks.
+    # Include both jieba-segmented multi-char counts and mined modern new-word counts so words
+    # with tiny 2018 wordfreq counts (e.g. 抖音=170, 短视频=3, 颜值=182) are properly updated.
+    modern_multi = {}
+    if FINEWEB_MULTI_FREQ.exists():
+        for line in FINEWEB_MULTI_FREQ.read_text(encoding="utf-8").splitlines():
+            if not line or line.startswith("#"):
+                continue
+            word, weight = line.split("\t")[:2]
+            if len(word) >= 2:
+                modern_multi[word] = max(modern_multi.get(word, 0), int(weight))
+    if FINEWEB_NEWWORDS.exists():
+        for line in FINEWEB_NEWWORDS.read_text(encoding="utf-8").splitlines():
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) >= 3 and len(parts[0]) >= 2:
+                word, weight = parts[0], int(parts[2])
+                modern_multi[word] = max(modern_multi.get(word, 0), weight)
+    for word, fw in modern_multi.items():
+        old = freqs.get(word, 0)
+        if old == 0:
+            freqs[word] = fw
+        elif old < 500:
+            freqs[word] = max(old, fw)
+        else:
+            freqs[word] = int(round(old * 0.4 + fw * 0.6))
+    return freqs
+
 
 def financial_rows():
     seen = set()
@@ -97,7 +181,7 @@ def apply_financial(records, frequencies):
 
 def supplement():
     merged = {}
-    for source in [SUPPLEMENT, EXPANSION, INPUT_EDITING, USER_REFERENCE, FINANCIAL]:
+    for source in [SUPPLEMENT, EXPANSION, INPUT_EDITING, BIGRAM_SUPPLEMENT, FINANCIAL, FINEWEB_NEWWORDS]:
         if not source.exists():
             raise FileNotFoundError(source)
         for line in source.read_text(encoding="utf-8").splitlines():
@@ -119,6 +203,38 @@ BANK_ORG_SUFFIXES = (
     "开户行", "发卡行", "收单行", "承兑行", "议付行", "保兑行", "汇出行", "典当行", "电器行", "车行",
 )
 
+TITLE_ZHANG_SUFFIXES = (
+    "局长", "省长", "市长", "县长", "区长", "镇长", "村长", "乡长", "部长", "厅长",
+    "处长", "科长", "司长", "院长", "校长", "园长", "馆长", "站长", "厂长", "店长",
+    "行长", "社长", "会长", "队长", "班长", "组长", "排长", "连长", "营长", "团长",
+    "旅长", "师长", "军长", "首长", "总长", "所长", "车长", "船长", "机长", "警长",
+    "探长", "狱长", "族长", "酋长", "家长", "学长", "检察长", "理事长", "秘书长",
+    "董事长", "委员长", "议长", "州长", "郡长", "道长", "保长",
+)
+
+PLACE_DI_SUFFIXES = (
+    "基地", "土地", "产地", "盆地", "湿地", "耕地", "林地", "草地", "营地", "阵地",
+    "圣地", "胜地", "墓地", "场地", "工地", "绿地", "空地", "平地", "高地", "洼地",
+    "谷地", "荒地", "雪地", "沙地", "山地", "陆地", "内地", "外地", "本地", "当地",
+    "异地", "故地", "绝地", "死地", "险地", "要地", "重地", "宝地", "福地", "用地",
+    "根据地", "发源地", "目的地", "所在地", "居住地", "出生地", "聚集地", "栖息地",
+    "殖民地", "自留地", "之地", "田地", "园地", "原地", "坡地", "海地", "极地",
+    "腹地", "领地", "属地", "封地", "驻地", "战地", "禁地", "盆地", "谷地", "湿地",
+)
+
+LITERARY_JI_WORDS = (
+    "给予", "供给", "补给", "自给", "配给", "给付", "给养", "给水", "给事中",
+    "家给人足", "自给自足", "日给", "俸给", "廪给", "仰给", "取给", "周给", "资给", "赡给",
+)
+
+LITERARY_LIAO_WORDS = (
+    "明了", "了了", "一了百了", "不了了之", "没完没了",
+)
+
+LITERARY_ZHUO_WORDS = (
+    "执着", "沉着", "附着", "粘着", "色素沉着",
+)
+
 
 def _is_gb2312(ch):
     try:
@@ -128,23 +244,77 @@ def _is_gb2312(ch):
         return False
 
 
-def apply_systemic_cleanup(records, frequencies, protected_pairs):
+def apply_systemic_cleanup(records, frequencies):
     # 1. Cap uncalibrated non-GB2312 mojibake / rare traditional single characters
     #    that are absent from wordfreq.tsv and would otherwise hijack common syllables.
     for (word, key), freq in list(records.items()):
         if (len(word) == 1 and freq > 8 and word not in frequencies
-                and (word, key) not in protected_pairs and not _is_gb2312(word)):
+                and not _is_gb2312(word)):
             records[word, key] = 4
 
-    # 2. Add missing 'hang' readings for banking/organization words whose only
-    #    imported reading mistakenly used 'xing' (e.g. 代理行/dailixing -> dailihang).
-    additions = {}
-    for (word, key), freq in records.items():
-        if len(word) >= 2 and any(word.endswith(s) for s in BANK_ORG_SUFFIXES) and key.endswith("xing"):
-            fixed_key = key[:-4] + "hang"
-            if (word, fixed_key) not in records:
-                additions[word, fixed_key] = max(additions.get((word, fixed_key), 0), freq)
-    records.update(additions)
+    # 2. Systemic Mandarin polyphonic & erhua reading expansions:
+    #    fixes whole morphological families missed by legacy CC-CEDICT/compose_key builds.
+    #    Iterate to fixed point (typically 2 passes) so merge() is strictly idempotent.
+    for _ in range(4):
+        additions = {}
+
+        def add_alt(w, new_k, f):
+            if 0 < len(new_k) <= 40 and (w, new_k) not in records:
+                additions[w, new_k] = max(additions.get((w, new_k), 0), f)
+
+        for (word, key), freq in records.items():
+            if len(word) < 2:
+                continue
+            # 2a. Banking/org *行 (xing -> hang)
+            if any(word.endswith(s) for s in BANK_ORG_SUFFIXES) and key.endswith("xing"):
+                add_alt(word, key[:-4] + "hang", freq)
+            # 2b. All erhua *儿 words keyed only as *r -> also add standard *er (1,335+ words)
+            if word.endswith("儿") and key.endswith("r") and not key.endswith("er"):
+                add_alt(word, key[:-1] + "er", freq)
+            # 2c. All *便宜* words keyed as bianyi -> also add pianyi
+            if "便宜" in word and "bianyi" in key:
+                add_alt(word, key.replace("bianyi", "pianyi"), freq)
+            # 2d. Official title *长 words keyed as chang -> also add zhang
+            if any(word.endswith(s) for s in TITLE_ZHANG_SUFFIXES) and key.endswith("chang"):
+                add_alt(word, key[:-5] + "zhang", freq)
+            # 2e. Adverbial *地 words (len>=3, non-place) keyed as di -> also add de
+            if (len(word) >= 3 and word.endswith("地") and key.endswith("di")
+                    and not any(word.endswith(p) for p in PLACE_DI_SUFFIXES)):
+                add_alt(word, key[:-2] + "de", freq)
+            # 2f. Everyday *给 / 给* / 给了/给我/给你/给他 verbs keyed as ji -> also add gei
+            if ("给" in word and not any(word.startswith(x) or word.endswith(x) for x in LITERARY_JI_WORDS)):
+                if word.endswith("给") and key.endswith("ji"):
+                    add_alt(word, key[:-2] + "gei", freq)
+                elif word.startswith("给") and key.startswith("ji"):
+                    add_alt(word, "gei" + key[2:], freq)
+                for pat, bad_py, good_py in (("给了", "jile", "geile"), ("给我", "jiwo", "geiwo"),
+                                             ("给你", "jini", "geini"), ("给他", "jita", "geita"),
+                                             ("给她", "jita", "geita")):
+                    if pat in word and bad_py in key:
+                        add_alt(word, key.replace(bad_py, good_py), freq)
+            # 2g. Everyday *了 words keyed as liao -> also add le
+            if (word.endswith("了") and key.endswith("liao")
+                    and word not in LITERARY_LIAO_WORDS):
+                add_alt(word, key[:-4] + "le", freq)
+            # 2h. *都是* / *都还* misread with du -> dou
+            if "都是" in word and "dushi" in key:
+                add_alt(word, key.replace("dushi", "doushi"), freq)
+            if "都还" in word and "duhuan" in key:
+                add_alt(word, key.replace("duhuan", "douhai"), freq)
+            # 2i. All *谁* words support both shui and shei
+            if "谁" in word:
+                if "shui" in key:
+                    add_alt(word, key.replace("shui", "shei"), freq)
+                elif "shei" in key:
+                    add_alt(word, key.replace("shei", "shui"), freq)
+            # 2j. Everyday *着 words keyed as zhuo/zhao -> also add zhe
+            if (word.endswith("着") and (key.endswith("zhuo") or key.endswith("zhao"))
+                    and word not in LITERARY_ZHUO_WORDS):
+                add_alt(word, key[:-4] + "zhe", freq)
+
+        if not additions:
+            break
+        records.update(additions)
     return records
 
 
@@ -157,30 +327,13 @@ def merge(rows):
     frequencies = corpus_frequencies()
     records = {(word, key): frequencies.get(word, freq)
                for (word, key), freq in records.items()}
-    # These are absent-baseline pairs with fixed reviewed import weights.
-    # Apply after corpus calibration so alternate readings keep their low cap.
-    protected = set()
-    for line in USER_REFERENCE.read_text(encoding="utf-8").splitlines():
-        if line.strip() and not line.startswith("#"):
-            parts = line.split("\t")
-            if len(parts) >= 2:
-                protected.add((parts[0], parts[1]))
-    with PINYIN_REFERENCE.open(encoding="utf-8") as stream:
-        for line in stream:
-            if not line.strip() or line.startswith("#"):
-                continue
-            word, key, weight = line.rstrip("\n").split("\t")[:3]
-            if not key.isascii() or not key.isalpha() or not key.islower() or not 0 < int(weight) <= 1000000:
-                raise ValueError("Invalid pinyin-reference row")
-            records[word, key] = int(weight)
-            protected.add((word, key))
-    apply_systemic_cleanup(records, frequencies, protected)
-    apply_everyday_life(records)
-    # Financial review can introduce new pairs, so ranking runs last to make its
-    # floors reach them as well. This keeps a full-dictionary rebuild a fixed
-    # point of merge(); it does not change the committed dict.bin.
+    apply_systemic_cleanup(records, frequencies)
+    apply_polyphonic_corrections(records, frequencies)
+    apply_everyday_life(records, frequencies)
+    apply_colloquial_patterns(records, frequencies)
+    apply_conversation_ranking(records, frequencies)
+    apply_editorial_ranking(records)
     apply_financial(records, frequencies)
-    apply_ranking(records)
     return [(w, k, f) for (w, k), f in sorted(records.items())]
 
 

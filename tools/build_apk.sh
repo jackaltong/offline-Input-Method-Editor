@@ -91,18 +91,30 @@ else
   echo "warn: zipalign does not support -P 16; falling back to -p 4" >&2
   "$BUILD_TOOLS/zipalign" -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
 fi
-KS="${MINIME_KEYSTORE:-$ROOT/tools/minime.keystore}"
-if [ ! -f "$KS" ]; then
-  echo "warn: keystore not found at $KS" >&2
-  echo "warn: generating a throwaway DEVELOPMENT key (password minime123)." >&2
-  echo "warn: do NOT publish APKs signed with it; a later key change blocks in-place upgrades." >&2
-  echo "warn: for releases pass MINIME_KEYSTORE=/path/to/release.keystore (same key every time)." >&2
-  keytool -genkeypair -keystore "$KS" -alias minime -keyalg RSA -keysize 2048 \
-    -validity 10000 -storepass minime123 -keypass minime123 \
-    -dname "CN=MiniIME, OU=Offline, O=MiniIME, L=Beijing, C=CN" >/dev/null 2>&1
+if [ -n "${RELEASE_KEYSTORE:-}" ]; then
+  KS="$RELEASE_KEYSTORE"
+  KS_PASS="${RELEASE_KS_PASS:?Set RELEASE_KS_PASS when RELEASE_KEYSTORE is set}"
+  KEY_PASS="${RELEASE_KEY_PASS:-$KS_PASS}"
+  ALIAS_ARGS=()
+  if [ -n "${RELEASE_KEY_ALIAS:-}" ]; then
+    ALIAS_ARGS=(--ks-key-alias "$RELEASE_KEY_ALIAS")
+  fi
+  "$BUILD_TOOLS/apksigner" sign --ks "$KS" "${ALIAS_ARGS[@]}" \
+    --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
+    --out "$APK" "$OUT/aligned.apk"
+else
+  KS="${DEBUG_KEYSTORE:-$HOME/.android/debug.keystore}"
+  mkdir -p "$(dirname "$KS")"
+  if [ ! -f "$KS" ]; then
+    keytool -genkeypair -keystore "$KS" -alias androiddebugkey -keyalg RSA -keysize 2048 \
+      -validity 10000 -storepass android -keypass android \
+      -dname "CN=Android Debug, O=Android, C=US" >/dev/null 2>&1
+  fi
+  echo "warn: RELEASE_KEYSTORE unset; signing with local debug keystore ($KS) — NOT for public release" >&2
+  "$BUILD_TOOLS/apksigner" sign --ks "$KS" --ks-key-alias androiddebugkey \
+    --ks-pass pass:android --key-pass pass:android \
+    --out "$APK" "$OUT/aligned.apk"
 fi
-"$BUILD_TOOLS/apksigner" sign --ks "$KS" --ks-pass pass:minime123 --key-pass pass:minime123 \
-  --out "$APK" "$OUT/aligned.apk"
 "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | head -5
 
 echo

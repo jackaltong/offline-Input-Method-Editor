@@ -41,6 +41,8 @@ public final class KeyboardTheme {
     public int surface() { return luminance(background) > 150 ? Color.WHITE : blend(background, text(), .12f); }
     public int muted() { return blend(background, text(), .65f); }
     public int accentText() { return luminance(accent) > 150 ? Color.BLACK : Color.WHITE; }
+    /** High-contrast accent suitable for dark dynamic backdrops even under light appearance. */
+    public int accentOnDark() { return luminance(accent) >= 155 ? accent : blend(accent, Color.WHITE, .46f); }
     private static double luminance(int c) {
         return Color.red(c) * .299 + Color.green(c) * .587 + Color.blue(c) * .114;
     }

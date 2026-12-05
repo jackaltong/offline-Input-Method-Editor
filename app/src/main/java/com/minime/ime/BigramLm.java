@@ -30,6 +30,7 @@ public final class BigramLm {
     private int vocabSize;
     private int edgeCount;
     private Map<String, Integer> tokenIds = new HashMap<String, Integer>();
+    private String[] idToToken = new String[0];
     private int[] rowOff = new int[0];
     private short[] nextIds = new short[0];
     private byte[] scores = new byte[0];
@@ -71,13 +72,16 @@ public final class BigramLm {
         byte[] vocabBytes = new byte[textLen];
         din.readFully(vocabBytes);
         Map<String, Integer> ids = new HashMap<String, Integer>(v * 4 / 3 + 16);
+        String[] reverse = new String[v];
         for (int i = 0; i < v; i++) {
             int start = vocabOff[i];
             int len = vocabOff[i + 1] - start;
             if (start < 0 || len < 0 || start + len > textLen) {
                 throw new IOException("bad BGQ1 vocab offset at " + i);
             }
-            ids.put(new String(vocabBytes, start, len, UTF8), i);
+            String tok = new String(vocabBytes, start, len, UTF8);
+            ids.put(tok, i);
+            reverse[i] = tok;
         }
 
         int[] rOff = readInts(din, v + 1);
@@ -96,6 +100,7 @@ public final class BigramLm {
         this.vocabSize = v;
         this.edgeCount = n;
         this.tokenIds = ids;
+        this.idToToken = reverse;
         this.rowOff = rOff;
         this.nextIds = nIds;
         this.scores = sc;
@@ -169,6 +174,65 @@ public final class BigramLm {
         if (pmi <= 0.0) return 0.0;
         if (pmi > 4.0) pmi = 4.0;
         return CONTEXT_WEIGHT * pmi;
+    }
+
+    /**
+     * Returns top outgoing next-word predictions for {@code prevWord} from the CSR
+     * table in O(out-degree), balancing conditional probability and PMI with a mild
+     * preference for multi-character content words.
+     */
+    public java.util.List<String> topSuccessors(String prevWord, int limit) {
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        if (!loaded || limit <= 0 || prevWord == null || prevWord.isEmpty()) return out;
+        Integer iObj = tokenIds.get(prevWord);
+        if (iObj == null) return out;
+        int row = iObj;
+        int lo = rowOff[row];
+        int hi = rowOff[row + 1];
+        if (lo >= hi) return out;
+        int count = hi - lo;
+        final String[] words = new String[count];
+        final double[] vals = new double[count];
+        int n = 0;
+        double lam = lambdas[row];
+        for (int e = lo; e < hi; e++) {
+            int nextId = nextIds[e] & 0xFFFF;
+            if (nextId >= idToToken.length) continue;
+            String w = idToToken[nextId];
+            if (w == null || w.isEmpty() || w.equals(prevWord) || !isHanWord(w)) continue;
+            float pu = unigram[nextId];
+            if (pu <= 1e-12f) continue;
+            double p = pow2[scores[e] & 0xFF] + lam * (double) pu;
+            double pmi = Math.log(p / (double) pu);
+            if (pmi < -1.0) pmi = -1.0;
+            else if (pmi > 3.5) pmi = 3.5;
+            double lenBonus = w.length() >= 2 ? 0.35 : 0.0;
+            words[n] = w;
+            vals[n] = Math.log(Math.max(1e-12, p)) + 0.30 * pmi + lenBonus;
+            n++;
+        }
+        int take = Math.min(limit, n);
+        for (int k = 0; k < take; k++) {
+            int best = k;
+            for (int j = k + 1; j < n; j++) {
+                if (vals[j] > vals[best]) best = j;
+            }
+            if (best != k) {
+                double tv = vals[k]; vals[k] = vals[best]; vals[best] = tv;
+                String tw = words[k]; words[k] = words[best]; words[best] = tw;
+            }
+            out.add(words[k]);
+        }
+        return out;
+    }
+
+    private static boolean isHanWord(String s) {
+        if (s.length() > 8) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < 0x4E00 || c > 0x9FFF) return false;
+        }
+        return true;
     }
 
     private int findEdge(int row, int target) {

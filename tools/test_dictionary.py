@@ -17,13 +17,18 @@ class DictionaryTests(unittest.TestCase):
         self.assertEqual(manifest["output_sha256"],
                          hashlib.sha256((directory / "wordfreq.tsv").read_bytes()).hexdigest())
         weights = update_dict.corpus_frequencies()
-        self.assertEqual(len(weights), manifest["covered_words"])
-        self.assertGreater(weights["大字"], weights["打字"])
-        self.assertGreater(weights["打字"], weights["法子"])
+        # The manifest counts the wordfreq table only. corpus_frequencies() also
+        # blends the FineWeb-2 / OpenSubtitles multi-character table, so the
+        # result is a superset of the manifest coverage.
+        self.assertGreaterEqual(len(weights), manifest["covered_words"])
+        # Sanity check the blend: an extremely common word must outrank a
+        # normal word, which must outrank a rare modern corpus-only word.
+        self.assertGreater(weights["的"], weights["打字"])
+        self.assertGreater(weights["打字"], weights["丁腈"])
         rows = [("法子", "fazi", 999999)]
         merged = update_dict.merge(rows)
         self.assertIn(("法子", "fazi", weights["法子"]), merged)
-        # Same input must give the same output (reproducible build).
+        # Same input must produce the same output (reproducible offline build).
         self.assertEqual(merged, update_dict.merge(rows))
 
     def test_roundtrip_and_header_count(self):
@@ -38,8 +43,8 @@ class DictionaryTests(unittest.TestCase):
         merged = update_dict.merge(rows)
         self.assertIn(("对呀", "duiya", 99000), merged)
         # Idempotence is asserted on the delivered dictionary. A two-row stub is
-        # not a valid fixture: the finance/ranking stages add pairs mid-pipeline,
-        # so a second pass intentionally re-evaluates them.
+        # not a valid fixture: the finance/ranking/polyphonic stages add pairs
+        # mid-pipeline, so a second pass intentionally re-evaluates them.
         dictionary = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/assets/dict.bin"
         actual = update_dict.read(dictionary)
         self.assertEqual(update_dict.merge(actual), actual)

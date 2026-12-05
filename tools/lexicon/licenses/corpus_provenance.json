@@ -1,0 +1,1507 @@
+{
+  "bundle": "miniime-planb-bundle",
+  "mode": "A",
+  "target_project": "MiniIME 1.37.0",
+  "blocklist_hits_after_clean": 0,
+  "generated_at": "2026-12-03T15:18:20+0800",
+  "generator": {
+    "python": "3.14.8",
+    "platform": "Linux-5.15.152.bsk.7-amd64-x86_64-with-glibc2.39",
+    "packages": {
+      "pypinyin": "0.55.0",
+      "jieba": "0.42.1",
+      "opencc-python-reimplemented": "0.1.7",
+      "xxhash": "3.6.0",
+      "numpy": "2.5.3"
+    }
+  },
+  "license_summary": {
+    "corpus": [
+      "ODC-By 1.0 (FineWeb-2)",
+      "CC BY 4.0 (OPUS-OpenSubtitles)"
+    ],
+    "vocab_sources": "MIT (mozillazg/pinyin-data, mozillazg/phrase-pinyin-data, fxsjy/jieba)",
+    "outputs": "word frequencies, n-gram statistics and derived vocabularies; no share-alike or research-only source was downloaded or used"
+  },
+  "sources": {
+    "fineweb2": {
+      "dataset": "HuggingFaceFW/fineweb-2",
+      "config": "cmn_Hani",
+      "config_note": "the handoff doc names the subset cmn_Hans; the Hub config for Mandarin Chinese (Han script) is cmn_Hani and was used",
+      "revision": "af9c13333eb981300149d5ca60a8e9d659b276b9",
+      "license": "ODC-By 1.0",
+      "access": "HTTP range requests on parquet row groups (text/dump/date/id columns only), parallel, resumable",
+      "date_filter": "documents crawled on/after 2022-01-01 only (dump >= CC-MAIN-2022-05)",
+      "parts_used": 104,
+      "shards": {
+        "000_00000.parquet": {
+          "path": "data/cmn_Hani/train/000_00000.parquet",
+          "lfs_sha256": "3e43fefabc3ee500f9874655ece1776f96b81568cf33e0a6376835425ce42598",
+          "bytes": 4841624662,
+          "num_rows_in_shard": 1973,
+          "row_groups_read": [
+            [
+              1226,
+              1240
+            ]
+          ],
+          "docs_kept": 15000,
+          "dumps": {
+            "CC-MAIN-2024-10": 10366,
+            "CC-MAIN-2024-18": 4634
+          }
+        },
+        "000_00001.parquet": {
+          "path": "data/cmn_Hani/train/000_00001.parquet",
+          "lfs_sha256": "1829410bee959d64fee8c34efd3e741f22c368cfe62aaa7a971a56afabe1d92f",
+          "bytes": 4840805550,
+          "num_rows_in_shard": 1962,
+          "row_groups_read": [
+            [
+              1219,
+              1233
+            ]
+          ],
+          "docs_kept": 13549,
+          "dumps": {
+            "CC-MAIN-2024-18": 13549
+          }
+        },
+        "000_00004.parquet": {
+          "path": "data/cmn_Hani/train/000_00004.parquet",
+          "lfs_sha256": "4aea66f059a1246edb2f40f05303eaabcff0081b6967b3c51e5bddd847caa40a",
+          "bytes": 4843157107,
+          "num_rows_in_shard": 1960,
+          "row_groups_read": [
+            [
+              973,
+              987
+            ],
+            [
+              1952,
+              1959
+            ]
+          ],
+          "docs_kept": 22715,
+          "dumps": {
+            "CC-MAIN-2022-05": 21908,
+            "CC-MAIN-2022-21": 807
+          }
+        },
+        "000_00005.parquet": {
+          "path": "data/cmn_Hani/train/000_00005.parquet",
+          "lfs_sha256": "f566e76244187eb25f3439625f16214c3f6953b2b3cf6a5444dd294b63afdc95",
+          "bytes": 4841461023,
+          "num_rows_in_shard": 1963,
+          "row_groups_read": [
+            [
+              974,
+              988
+            ],
+            [
+              1955,
+              1962
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-05": 17262,
+            "CC-MAIN-2022-21": 5738
+          }
+        },
+        "000_00006.parquet": {
+          "path": "data/cmn_Hani/train/000_00006.parquet",
+          "lfs_sha256": "745aea760a3c612a935df6e984df668bc830434a804c7a1f91b7706f58211ce6",
+          "bytes": 4842177087,
+          "num_rows_in_shard": 1961,
+          "row_groups_read": [
+            [
+              973,
+              987
+            ],
+            [
+              1953,
+              1960
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-05": 8902,
+            "CC-MAIN-2022-21": 14098
+          }
+        },
+        "000_00007.parquet": {
+          "path": "data/cmn_Hani/train/000_00007.parquet",
+          "lfs_sha256": "ebefc80f8554601bd3909fc9417a50b54b84823b81e3c32131280493228e0548",
+          "bytes": 4842331708,
+          "num_rows_in_shard": 1958,
+          "row_groups_read": [
+            [
+              972,
+              986
+            ],
+            [
+              1950,
+              1957
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-05": 1769,
+            "CC-MAIN-2022-21": 21231
+          }
+        },
+        "000_00008.parquet": {
+          "path": "data/cmn_Hani/train/000_00008.parquet",
+          "lfs_sha256": "fd7235c70212b53dec3992eae33e9b2ac16c99ac635f82865ffb82aa8724b205",
+          "bytes": 4841293990,
+          "num_rows_in_shard": 1960,
+          "row_groups_read": [
+            [
+              973,
+              987
+            ],
+            [
+              1952,
+              1959
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-21": 12787,
+            "CC-MAIN-2022-27": 10213
+          }
+        },
+        "000_00009.parquet": {
+          "path": "data/cmn_Hani/train/000_00009.parquet",
+          "lfs_sha256": "c04ab50092946a4238556351adf4874574f5f8fc2ed78379b3aea848a24787bf",
+          "bytes": 4842397879,
+          "num_rows_in_shard": 1960,
+          "row_groups_read": [
+            [
+              973,
+              987
+            ],
+            [
+              1952,
+              1959
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-21": 8022,
+            "CC-MAIN-2022-27": 14978
+          }
+        },
+        "000_00010.parquet": {
+          "path": "data/cmn_Hani/train/000_00010.parquet",
+          "lfs_sha256": "63d0f605b27bbe475b88875e4c384d564639e2c403f9adb6fc06f01eb98eb121",
+          "bytes": 4841801579,
+          "num_rows_in_shard": 1954,
+          "row_groups_read": [
+            [
+              970,
+              984
+            ],
+            [
+              1946,
+              1953
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-21": 3518,
+            "CC-MAIN-2022-27": 19410,
+            "CC-MAIN-2022-33": 72
+          }
+        },
+        "000_00011.parquet": {
+          "path": "data/cmn_Hani/train/000_00011.parquet",
+          "lfs_sha256": "3b9e599d33ec7c020a28e7c5e213a98fa9e3dc2411b708d448b4d5bc8b1c6bd3",
+          "bytes": 4842553510,
+          "num_rows_in_shard": 1960,
+          "row_groups_read": [
+            [
+              973,
+              987
+            ],
+            [
+              1952,
+              1959
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-21": 1053,
+            "CC-MAIN-2022-27": 18317,
+            "CC-MAIN-2022-33": 3630
+          }
+        },
+        "000_00012.parquet": {
+          "path": "data/cmn_Hani/train/000_00012.parquet",
+          "lfs_sha256": "b6684df3586159932307bc00fe65d8c3634e45b36ec819ff6bda54dcfd6aaa0c",
+          "bytes": 4840882440,
+          "num_rows_in_shard": 1960,
+          "row_groups_read": [
+            [
+              973,
+              987
+            ],
+            [
+              1952,
+              1959
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-27": 8710,
+            "CC-MAIN-2022-33": 9763,
+            "CC-MAIN-2022-40": 4527
+          }
+        },
+        "000_00013.parquet": {
+          "path": "data/cmn_Hani/train/000_00013.parquet",
+          "lfs_sha256": "3b6e45c6dafe566fb18f8eb8635b65ad6af1d2b2d2c8837b75778b367129a160",
+          "bytes": 4842357275,
+          "num_rows_in_shard": 1964,
+          "row_groups_read": [
+            [
+              975,
+              989
+            ],
+            [
+              1956,
+              1963
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-27": 6181,
+            "CC-MAIN-2022-33": 8819,
+            "CC-MAIN-2022-40": 8000
+          }
+        },
+        "000_00014.parquet": {
+          "path": "data/cmn_Hani/train/000_00014.parquet",
+          "lfs_sha256": "1d57f289f069ff8b64976abbf524aa61f6eaed56a66f7f207e5e2853d08453b1",
+          "bytes": 4841730104,
+          "num_rows_in_shard": 1959,
+          "row_groups_read": [
+            [
+              972,
+              986
+            ],
+            [
+              1951,
+              1958
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-27": 1428,
+            "CC-MAIN-2022-33": 13572,
+            "CC-MAIN-2022-40": 8000
+          }
+        },
+        "000_00015.parquet": {
+          "path": "data/cmn_Hani/train/000_00015.parquet",
+          "lfs_sha256": "33fff48d04904e8eb8ef5cf89728adec01987109cd3cceef44ebb089d9124471",
+          "bytes": 4841657621,
+          "num_rows_in_shard": 1962,
+          "row_groups_read": [
+            [
+              974,
+              988
+            ],
+            [
+              1954,
+              1961
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-33": 13374,
+            "CC-MAIN-2022-40": 4485,
+            "CC-MAIN-2022-49": 5141
+          }
+        },
+        "000_00016.parquet": {
+          "path": "data/cmn_Hani/train/000_00016.parquet",
+          "lfs_sha256": "4b39e74860e0c1146a228f58638ef133ef199bdb34560cb6efb2b59274285b6d",
+          "bytes": 4842559644,
+          "num_rows_in_shard": 1963,
+          "row_groups_read": [
+            [
+              974,
+              988
+            ],
+            [
+              1955,
+              1962
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-33": 14165,
+            "CC-MAIN-2022-40": 835,
+            "CC-MAIN-2022-49": 8000
+          }
+        },
+        "000_00017.parquet": {
+          "path": "data/cmn_Hani/train/000_00017.parquet",
+          "lfs_sha256": "88df0d4cdc182da5a987b98dcebcf28df5f8841f71923b0ec6b571d5691878c8",
+          "bytes": 4840833383,
+          "num_rows_in_shard": 1965,
+          "row_groups_read": [
+            [
+              975,
+              989
+            ],
+            [
+              1957,
+              1964
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-33": 7970,
+            "CC-MAIN-2022-40": 7030,
+            "CC-MAIN-2022-49": 8000
+          }
+        },
+        "000_00018.parquet": {
+          "path": "data/cmn_Hani/train/000_00018.parquet",
+          "lfs_sha256": "60ac3ed2fca192efff5ac607eafe870e12df7f6ab0b0690eec532cb199119483",
+          "bytes": 4841247579,
+          "num_rows_in_shard": 1962,
+          "row_groups_read": [
+            [
+              974,
+              988
+            ],
+            [
+              1954,
+              1961
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-33": 4958,
+            "CC-MAIN-2022-40": 10042,
+            "CC-MAIN-2022-49": 6723,
+            "CC-MAIN-2023-06": 1277
+          }
+        },
+        "000_00019.parquet": {
+          "path": "data/cmn_Hani/train/000_00019.parquet",
+          "lfs_sha256": "4b76ba8f3dc8d9cd12ea3cab3851e1521e40f7ef25dcad28ef5c3eda1a6c4fb1",
+          "bytes": 4841125944,
+          "num_rows_in_shard": 1963,
+          "row_groups_read": [
+            [
+              974,
+              988
+            ],
+            [
+              1955,
+              1962
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-33": 4407,
+            "CC-MAIN-2022-40": 10593,
+            "CC-MAIN-2022-49": 1379,
+            "CC-MAIN-2023-06": 6621
+          }
+        },
+        "000_00020.parquet": {
+          "path": "data/cmn_Hani/train/000_00020.parquet",
+          "lfs_sha256": "c1291abd3fd56869d9f83f5b3276001f8bdf282fcb38834836da7fcc2ee53c25",
+          "bytes": 4842248509,
+          "num_rows_in_shard": 1963,
+          "row_groups_read": [
+            [
+              974,
+              988
+            ],
+            [
+              1955,
+              1962
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-40": 15000,
+            "CC-MAIN-2023-14": 8000
+          }
+        },
+        "000_00021.parquet": {
+          "path": "data/cmn_Hani/train/000_00021.parquet",
+          "lfs_sha256": "5799b3014f64b9d0af88b98fec3924c67bb3683a03b1830f6216c2312684c1f5",
+          "bytes": 4842748288,
+          "num_rows_in_shard": 1966,
+          "row_groups_read": [
+            [
+              976,
+              990
+            ],
+            [
+              1958,
+              1965
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-40": 14161,
+            "CC-MAIN-2022-49": 839,
+            "CC-MAIN-2023-14": 8000
+          }
+        },
+        "000_00022.parquet": {
+          "path": "data/cmn_Hani/train/000_00022.parquet",
+          "lfs_sha256": "8e3ae15edaa9951b766471305d15c5f12e15bf146e0ee3d14be22c9630831b7a",
+          "bytes": 4840660135,
+          "num_rows_in_shard": 1963,
+          "row_groups_read": [
+            [
+              974,
+              988
+            ],
+            [
+              1955,
+              1962
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-40": 13895,
+            "CC-MAIN-2022-49": 1105,
+            "CC-MAIN-2023-14": 8000
+          }
+        },
+        "000_00023.parquet": {
+          "path": "data/cmn_Hani/train/000_00023.parquet",
+          "lfs_sha256": "97a694f26f2757955e3befdaf08f73cddcd6b118f316bc0e60d96ade6a7deeb1",
+          "bytes": 4841657543,
+          "num_rows_in_shard": 1961,
+          "row_groups_read": [
+            [
+              973,
+              987
+            ],
+            [
+              1953,
+              1960
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-40": 1926,
+            "CC-MAIN-2022-49": 13074,
+            "CC-MAIN-2023-23": 4443,
+            "CC-MAIN-2023-40": 3557
+          }
+        },
+        "000_00024.parquet": {
+          "path": "data/cmn_Hani/train/000_00024.parquet",
+          "lfs_sha256": "1d907032482fa549ef767d5bdf4a6940c2433a8b419609b7542e3933a8e8ea16",
+          "bytes": 4841866362,
+          "num_rows_in_shard": 1959,
+          "row_groups_read": [
+            [
+              972,
+              986
+            ],
+            [
+              1951,
+              1958
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-40": 7309,
+            "CC-MAIN-2022-49": 7691,
+            "CC-MAIN-2023-23": 8000
+          }
+        },
+        "000_00025.parquet": {
+          "path": "data/cmn_Hani/train/000_00025.parquet",
+          "lfs_sha256": "acdc9395ee9a3c8d006375dd0e61da89d88c731593525a8d95fdf8c80a780e51",
+          "bytes": 4841268220,
+          "num_rows_in_shard": 1959,
+          "row_groups_read": [
+            [
+              972,
+              986
+            ],
+            [
+              1951,
+              1958
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-49": 15000,
+            "CC-MAIN-2023-23": 1913,
+            "CC-MAIN-2023-40": 6087
+          }
+        },
+        "000_00026.parquet": {
+          "path": "data/cmn_Hani/train/000_00026.parquet",
+          "lfs_sha256": "2d15b2ccaaa5ecc134dcacacca379db8eb0cb0c9ec84bbfd345ab245d052493f",
+          "bytes": 4841723381,
+          "num_rows_in_shard": 1966,
+          "row_groups_read": [
+            [
+              976,
+              990
+            ],
+            [
+              1958,
+              1965
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-49": 11557,
+            "CC-MAIN-2023-06": 3443,
+            "CC-MAIN-2023-40": 3142,
+            "CC-MAIN-2023-50": 4858
+          }
+        },
+        "000_00027.parquet": {
+          "path": "data/cmn_Hani/train/000_00027.parquet",
+          "lfs_sha256": "e7bdb285cf39cfff649b3acf50f53512a2b506af918ec1eb7feb018c44a6d5c7",
+          "bytes": 4841459619,
+          "num_rows_in_shard": 1963,
+          "row_groups_read": [
+            [
+              974,
+              988
+            ],
+            [
+              1955,
+              1962
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-49": 13042,
+            "CC-MAIN-2023-06": 1958,
+            "CC-MAIN-2023-40": 2699,
+            "CC-MAIN-2023-50": 5301
+          }
+        },
+        "000_00028.parquet": {
+          "path": "data/cmn_Hani/train/000_00028.parquet",
+          "lfs_sha256": "33b45021a86a04e74cf881e547a13fe70ed9254c0f81d642b3b87274135f7bfe",
+          "bytes": 4842443545,
+          "num_rows_in_shard": 1958,
+          "row_groups_read": [
+            [
+              972,
+              986
+            ],
+            [
+              1950,
+              1957
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-49": 15000,
+            "CC-MAIN-2023-40": 5326,
+            "CC-MAIN-2023-50": 2674
+          }
+        },
+        "000_00029.parquet": {
+          "path": "data/cmn_Hani/train/000_00029.parquet",
+          "lfs_sha256": "f48af1526b55b5966d6957cf10f88a5db79e078fcfcec3a886f459c9600774ae",
+          "bytes": 4842140686,
+          "num_rows_in_shard": 1960,
+          "row_groups_read": [
+            [
+              973,
+              987
+            ],
+            [
+              1952,
+              1959
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-49": 8760,
+            "CC-MAIN-2023-06": 6240,
+            "CC-MAIN-2023-50": 8000
+          }
+        },
+        "000_00030.parquet": {
+          "path": "data/cmn_Hani/train/000_00030.parquet",
+          "lfs_sha256": "81f76b00bc6d618e1f32834bc0fa69e812e41ef45089ae149abef993c5d40192",
+          "bytes": 4842640781,
+          "num_rows_in_shard": 1961,
+          "row_groups_read": [
+            [
+              973,
+              987
+            ],
+            [
+              1953,
+              1960
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2022-49": 8601,
+            "CC-MAIN-2023-06": 6399,
+            "CC-MAIN-2023-50": 8000
+          }
+        },
+        "000_00031.parquet": {
+          "path": "data/cmn_Hani/train/000_00031.parquet",
+          "lfs_sha256": "1ac3865ad33151242364d7e40210d78cca4b3703dfa8ce214308bd7880dcee3b",
+          "bytes": 4841809199,
+          "num_rows_in_shard": 1967,
+          "row_groups_read": [
+            [
+              976,
+              990
+            ],
+            [
+              1959,
+              1966
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2023-06": 9827,
+            "CC-MAIN-2023-14": 5173,
+            "CC-MAIN-2024-10": 7101,
+            "CC-MAIN-2024-18": 899
+          }
+        },
+        "000_00032.parquet": {
+          "path": "data/cmn_Hani/train/000_00032.parquet",
+          "lfs_sha256": "4130e11ea79cd9548564991745a4887a07630361cae6e1d172260130a92347fd",
+          "bytes": 4842105053,
+          "num_rows_in_shard": 1970,
+          "row_groups_read": [
+            [
+              978,
+              992
+            ],
+            [
+              1962,
+              1969
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2023-06": 9507,
+            "CC-MAIN-2023-14": 5493,
+            "CC-MAIN-2024-10": 4827,
+            "CC-MAIN-2024-18": 3173
+          }
+        },
+        "000_00033.parquet": {
+          "path": "data/cmn_Hani/train/000_00033.parquet",
+          "lfs_sha256": "40d06a548c50e02220fd9364d046dc55240b0ba6e25544efb9877282561e0a3a",
+          "bytes": 4840708689,
+          "num_rows_in_shard": 1962,
+          "row_groups_read": [
+            [
+              974,
+              988
+            ],
+            [
+              1954,
+              1961
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2023-06": 8313,
+            "CC-MAIN-2023-14": 6687,
+            "CC-MAIN-2024-10": 5969,
+            "CC-MAIN-2024-18": 2031
+          }
+        },
+        "000_00034.parquet": {
+          "path": "data/cmn_Hani/train/000_00034.parquet",
+          "lfs_sha256": "967e359cee724f7407071fa8aa08bc7491547dbf8c92457a638a98db3838ce01",
+          "bytes": 4840867385,
+          "num_rows_in_shard": 1966,
+          "row_groups_read": [
+            [
+              976,
+              990
+            ],
+            [
+              1958,
+              1965
+            ]
+          ],
+          "docs_kept": 23000,
+          "dumps": {
+            "CC-MAIN-2023-06": 938,
+            "CC-MAIN-2023-14": 13498,
+            "CC-MAIN-2023-23": 564,
+            "CC-MAIN-2024-18": 8000
+          }
+        },
+        "000_00035.parquet": {
+          "path": "data/cmn_Hani/train/000_00035.parquet",
+          "lfs_sha256": "c46948b5aefbd9abcb32508f25c4637d5e8d8a3f67cb9e27d80fe7353af0ce76",
+          "bytes": 4841859328,
+          "num_rows_in_shard": 1966,
+          "row_groups_read": [
+            [
+              976,
+              990
+            ]
+          ],
+          "docs_kept": 15000,
+          "dumps": {
+            "CC-MAIN-2023-14": 11045,
+            "CC-MAIN-2023-23": 3955
+          }
+        },
+        "000_00036.parquet": {
+          "path": "data/cmn_Hani/train/000_00036.parquet",
+          "lfs_sha256": "5ceb6b8a32c98632aba7374929fca2b63a4ce62a62c3b43a2a74b33339a90446",
+          "bytes": 4841921101,
+          "num_rows_in_shard": 1961,
+          "row_groups_read": [
+            [
+              973,
+              987
+            ]
+          ],
+          "docs_kept": 15000,
+          "dumps": {
+            "CC-MAIN-2023-14": 9856,
+            "CC-MAIN-2023-23": 5144
+          }
+        },
+        "000_00037.parquet": {
+          "path": "data/cmn_Hani/train/000_00037.parquet",
+          "lfs_sha256": "94b65d028c2177a350f8ffd71499d9af28cb20420f561a5fc15fc6d94dfc7eec",
+          "bytes": 4840966236,
+          "num_rows_in_shard": 1972,
+          "row_groups_read": [
+            [
+              979,
+              993
+            ]
+          ],
+          "docs_kept": 15000,
+          "dumps": {
+            "CC-MAIN-2023-23": 11364,
+            "CC-MAIN-2023-40": 3636
+          }
+        },
+        "000_00038.parquet": {
+          "path": "data/cmn_Hani/train/000_00038.parquet",
+          "lfs_sha256": "f1f7166caa8ed4a34f8deb4bc823b210b5c6f6f516a90905624d51a7a4c0b7de",
+          "bytes": 4842234971,
+          "num_rows_in_shard": 1967,
+          "row_groups_read": [
+            [
+              976,
+              990
+            ]
+          ],
+          "docs_kept": 15000,
+          "dumps": {
+            "CC-MAIN-2023-14": 3101,
+            "CC-MAIN-2023-23": 11899
+          }
+        },
+        "000_00039.parquet": {
+          "path": "data/cmn_Hani/train/000_00039.parquet",
+          "lfs_sha256": "b7e43dcf56c124f500e922a1e4e3fd4f81abd198f74bccc49a97f344baf5bba0",
+          "bytes": 4840577986,
+          "num_rows_in_shard": 1971,
+          "row_groups_read": [
+            [
+              978,
+              992
+            ]
+          ],
+          "docs_kept": 15000,
+          "dumps": {
+            "CC-MAIN-2023-23": 9122,
+            "CC-MAIN-2023-40": 5878
+          }
+        },
+        "000_00040.parquet": {
+          "path": "data/cmn_Hani/train/000_00040.parquet",
+          "lfs_sha256": "7bd2c8705687e0612bd80f9fbc72c699cec90355a38e71e5c079630e090f1437",
+          "bytes": 4842090066,
+          "num_rows_in_shard": 1965,
+          "row_groups_read": [
+            [
+              975,
+              989
+            ]
+          ],
+          "docs_kept": 15000,
+          "dumps": {
+            "CC-MAIN-2023-14": 2936,
+            "CC-MAIN-2023-23": 12064
+          }
+        },
+        "000_00041.parquet": {
+          "path": "data/cmn_Hani/train/000_00041.parquet",
+          "lfs_sha256": "df1ae20c907b298457e67a6bba19a1df37c7a505f8cc8cecf258ab6a93c737b9",
+          "bytes": 4842431973,
+          "num_rows_in_shard": 1965,
+          "row_groups_read": [
+            [
+              975,
+              989
+            ]
+          ],
+          "docs_kept": 15000,
+          "dumps": {
+            "CC-MAIN-2023-23": 9516,
+            "CC-MAIN-2023-40": 5484
+          }
+        },
+        "000_00042.parquet": {
+          "path": "data/cmn_Hani/train/000_00042.parquet",
+          "lfs_sha256": "6ebd91e316e16aedbae5b61d4f416b8b399c46ee25faf7997daedc6fc1f4d45d",
+          "bytes": 4840748536,
+          "num_rows_in_shard": 1964,
+          "row_groups_read": [
+            [
+              975,
+              989
+            ]
+          ],
+          "docs_kept": 15000,
+          "dumps": {
+            "CC-MAIN-2023-23": 8271,
+            "CC-MAIN-2023-40": 6729
+          }
+        },
+        "000_00043.parquet": {
+          "path": "data/cmn_Hani/train/000_00043.parquet",
+          "lfs_sha256": "7aef30897f0d3412727453f370dcba03715639c22e0f81ec12fff7f4cb7df3b2",
+          "bytes": 4842237508,
+          "num_rows_in_shard": 1972,
+          "row_groups_read": [
+            [
+              979,
+              993
+            ]
+          ],
+          "docs_kept": 15000,
+          "dumps": {
+            "CC-MAIN-2023-23": 314,
+            "CC-MAIN-2023-40": 13794,
+            "CC-MAIN-2023-50": 892
+          }
+        },
+        "000_00044.parquet": {
+          "path": "data/cmn_Hani/train/000_00044.parquet",
+          "lfs_sha256": "c8b02719bf2e759832d33c6cafe2414cfa01ec39860ee7a0355b764d203a12ed",
+          "bytes": 4842098427,
+          "num_rows_in_shard": 1967,
+          "row_groups_read": [
+            [
+              976,
+              990
+            ]
+          ],
+          "docs_kept": 15000,
+          "dumps": {
+            "CC-MAIN-2023-23": 4103,
+            "CC-MAIN-2023-40": 10897
+          }
+        },
+        "000_00045.parquet": {
+          "path": "data/cmn_Hani/train/000_00045.parquet",
+          "lfs_sha256": "307d168396ef4c41d05d52a085e9efb0e4c863a755e0e236bc28017d9c552879",
+          "bytes": 4841785054,
+          "num_rows_in_shard": 1965,
+          "row_groups_read": [
+            [
+              975,
+              989
+            ]
+          ],
+          "docs_kept": 15000,
+          "dumps": {
+            "CC-MAIN-2023-40": 13248,
+            "CC-MAIN-2023-50": 1752
+          }
+        },
+        "000_00046.parquet": {
+          "path": "data/cmn_Hani/train/000_00046.parquet",
+          "lfs_sha256": "0d3deb5e3163839a211bbb21fdf578e2d4157eaf8fef36ce02fd4f09d879e48a",
+          "bytes": 4842126734,
+          "num_rows_in_shard": 1967,
+          "row_groups_read": [
+            [
+              976,
+              990
+            ]
+          ],
+          "docs_kept": 15000,
+          "dumps": {
+            "CC-MAIN-2023-23": 253,
+            "CC-MAIN-2023-40": 13966,
+            "CC-MAIN-2023-50": 781
+          }
+        },
+        "000_00047.parquet": {
+          "path": "data/cmn_Hani/train/000_00047.parquet",
+          "lfs_sha256": "fdc3d1c0165939792ceea97dda1298fd1eab4f12a8cb19e091dd0b0d850d2290",
+          "bytes": 4841818802,
+          "num_rows_in_shard": 1968,
+          "row_groups_read": [
+            [
+              977,
+              991
+            ],
+            [
+              1715,
+              1729
+            ]
+          ],
+          "docs_kept": 27446,
+          "dumps": {
+            "CC-MAIN-2023-40": 2724,
+            "CC-MAIN-2023-50": 12276,
+            "CC-MAIN-2022-05": 12446
+          }
+        },
+        "000_00048.parquet": {
+          "path": "data/cmn_Hani/train/000_00048.parquet",
+          "lfs_sha256": "975853b4adebce71dda49e0723085e32a7083dc384d76b317c4060a46a65513c",
+          "bytes": 4840814988,
+          "num_rows_in_shard": 1962,
+          "row_groups_read": [
+            [
+              974,
+              988
+            ],
+            [
+              1709,
+              1723
+            ]
+          ],
+          "docs_kept": 24490,
+          "dumps": {
+            "CC-MAIN-2023-40": 5569,
+            "CC-MAIN-2023-50": 9431,
+            "CC-MAIN-2022-05": 9490
+          }
+        },
+        "000_00049.parquet": {
+          "path": "data/cmn_Hani/train/000_00049.parquet",
+          "lfs_sha256": "d7b8927a4ac605d2a35c0914ef28164acffeab004fd892abcee0b5d332ad78b6",
+          "bytes": 4841338427,
+          "num_rows_in_shard": 1963,
+          "row_groups_read": [
+            [
+              974,
+              988
+            ],
+            [
+              1710,
+              1724
+            ]
+          ],
+          "docs_kept": 30000,
+          "dumps": {
+            "CC-MAIN-2023-50": 15000,
+            "CC-MAIN-2022-05": 13992,
+            "CC-MAIN-2022-21": 1008
+          }
+        },
+        "000_00050.parquet": {
+          "path": "data/cmn_Hani/train/000_00050.parquet",
+          "lfs_sha256": "295d096b2562d3988f8c72ab45ba7d32e125f526761cb27a95f7ae9d00b10fbd",
+          "bytes": 4842137965,
+          "num_rows_in_shard": 1964,
+          "row_groups_read": [
+            [
+              975,
+              989
+            ],
+            [
+              1711,
+              1725
+            ]
+          ],
+          "docs_kept": 30000,
+          "dumps": {
+            "CC-MAIN-2023-50": 15000,
+            "CC-MAIN-2022-05": 13704,
+            "CC-MAIN-2022-21": 1296
+          }
+        },
+        "000_00051.parquet": {
+          "path": "data/cmn_Hani/train/000_00051.parquet",
+          "lfs_sha256": "e583ea70217ff1f6b6efaf772e06fdfcbce305a5ddafc7379904a7bcaa87fe94",
+          "bytes": 4841332263,
+          "num_rows_in_shard": 1966,
+          "row_groups_read": [
+            [
+              976,
+              990
+            ],
+            [
+              1713,
+              1727
+            ]
+          ],
+          "docs_kept": 30000,
+          "dumps": {
+            "CC-MAIN-2023-50": 14960,
+            "CC-MAIN-2024-10": 40,
+            "CC-MAIN-2022-05": 10793,
+            "CC-MAIN-2022-21": 4207
+          }
+        },
+        "000_00052.parquet": {
+          "path": "data/cmn_Hani/train/000_00052.parquet",
+          "lfs_sha256": "cf8a1e6811b973a370105a8d4b07dac753c32c4f7acb389e51b84a171001432f",
+          "bytes": 4842248531,
+          "num_rows_in_shard": 1964,
+          "row_groups_read": [
+            [
+              975,
+              989
+            ],
+            [
+              1711,
+              1725
+            ]
+          ],
+          "docs_kept": 30000,
+          "dumps": {
+            "CC-MAIN-2023-50": 13348,
+            "CC-MAIN-2024-10": 1652,
+            "CC-MAIN-2022-05": 5357,
+            "CC-MAIN-2022-21": 9643
+          }
+        },
+        "000_00053.parquet": {
+          "path": "data/cmn_Hani/train/000_00053.parquet",
+          "lfs_sha256": "5d085dc9031721739fdf3527ee2a97c4da7f0e55859d471d36e8f96ae4b928b8",
+          "bytes": 4843283660,
+          "num_rows_in_shard": 1969,
+          "row_groups_read": [
+            [
+              977,
+              991
+            ],
+            [
+              1715,
+              1729
+            ]
+          ],
+          "docs_kept": 30000,
+          "dumps": {
+            "CC-MAIN-2023-50": 9150,
+            "CC-MAIN-2024-10": 5850,
+            "CC-MAIN-2022-21": 13198,
+            "CC-MAIN-2022-27": 1802
+          }
+        },
+        "000_00054.parquet": {
+          "path": "data/cmn_Hani/train/000_00054.parquet",
+          "lfs_sha256": "f8d4855af9cc7333426c3b3005c1ae8c58d87cedbe1f160b2a2c4b6ca29276b4",
+          "bytes": 4841018884,
+          "num_rows_in_shard": 1973,
+          "row_groups_read": [
+            [
+              979,
+              993
+            ],
+            [
+              1719,
+              1733
+            ]
+          ],
+          "docs_kept": 30000,
+          "dumps": {
+            "CC-MAIN-2024-10": 14380,
+            "CC-MAIN-2024-18": 620,
+            "CC-MAIN-2022-21": 677,
+            "CC-MAIN-2022-27": 14323
+          }
+        },
+        "000_00055.parquet": {
+          "path": "data/cmn_Hani/train/000_00055.parquet",
+          "lfs_sha256": "95f667d6e64479a67d48ba42abe53f768cc37a2743c812531f7a2a8e60c8f5a9",
+          "bytes": 4841018666,
+          "num_rows_in_shard": 1969,
+          "row_groups_read": [
+            [
+              977,
+              991
+            ],
+            [
+              1715,
+              1729
+            ]
+          ],
+          "docs_kept": 30000,
+          "dumps": {
+            "CC-MAIN-2023-50": 6280,
+            "CC-MAIN-2024-10": 8720,
+            "CC-MAIN-2022-21": 5345,
+            "CC-MAIN-2022-27": 9655
+          }
+        },
+        "000_00056.parquet": {
+          "path": "data/cmn_Hani/train/000_00056.parquet",
+          "lfs_sha256": "a67e5157fd6759a001b15a0d3d9441fcd892cd06f844d3bb5d586877855e0fcd",
+          "bytes": 4841331953,
+          "num_rows_in_shard": 1976,
+          "row_groups_read": [
+            [
+              981,
+              995
+            ],
+            [
+              1722,
+              1736
+            ]
+          ],
+          "docs_kept": 30000,
+          "dumps": {
+            "CC-MAIN-2024-10": 10497,
+            "CC-MAIN-2024-18": 4503,
+            "CC-MAIN-2022-27": 8952,
+            "CC-MAIN-2022-33": 6048
+          }
+        },
+        "000_00057.parquet": {
+          "path": "data/cmn_Hani/train/000_00057.parquet",
+          "lfs_sha256": "f0ddb2a2562a0f8216484c2ce8a0421487bd40f9570324ba79adc90c06dbe6b8",
+          "bytes": 4841359220,
+          "num_rows_in_shard": 1971,
+          "row_groups_read": [
+            [
+              978,
+              992
+            ],
+            [
+              1717,
+              1731
+            ]
+          ],
+          "docs_kept": 30000,
+          "dumps": {
+            "CC-MAIN-2024-10": 11419,
+            "CC-MAIN-2024-18": 3581,
+            "CC-MAIN-2022-27": 13007,
+            "CC-MAIN-2022-33": 1993
+          }
+        },
+        "000_00058.parquet": {
+          "path": "data/cmn_Hani/train/000_00058.parquet",
+          "lfs_sha256": "a718f91f5bdf9e5e70ee2979d680c65499133aeae8c1848aa6988b089663e7fa",
+          "bytes": 4842535014,
+          "num_rows_in_shard": 1971,
+          "row_groups_read": [
+            [
+              978,
+              992
+            ],
+            [
+              1717,
+              1731
+            ]
+          ],
+          "docs_kept": 30000,
+          "dumps": {
+            "CC-MAIN-2024-10": 11033,
+            "CC-MAIN-2024-18": 3967,
+            "CC-MAIN-2022-27": 5637,
+            "CC-MAIN-2022-33": 9363
+          }
+        },
+        "000_00059.parquet": {
+          "path": "data/cmn_Hani/train/000_00059.parquet",
+          "lfs_sha256": "2e66941473f152a8a03973d0fed428b8f61e22daf9f5b3f81e504ec003d18f47",
+          "bytes": 4841777908,
+          "num_rows_in_shard": 1971,
+          "row_groups_read": [
+            [
+              978,
+              992
+            ],
+            [
+              1717,
+              1731
+            ]
+          ],
+          "docs_kept": 30000,
+          "dumps": {
+            "CC-MAIN-2024-10": 4753,
+            "CC-MAIN-2024-18": 10247,
+            "CC-MAIN-2022-27": 337,
+            "CC-MAIN-2022-33": 14194,
+            "CC-MAIN-2022-40": 469
+          }
+        },
+        "000_00060.parquet": {
+          "path": "data/cmn_Hani/train/000_00060.parquet",
+          "lfs_sha256": "c977dedfc6896de0c0c34e1bdf7e620a101182bc1f62ffe33d06526f8e06e624",
+          "bytes": 4843349305,
+          "num_rows_in_shard": 1971,
+          "row_groups_read": [
+            [
+              978,
+              992
+            ],
+            [
+              1717,
+              1731
+            ]
+          ],
+          "docs_kept": 30000,
+          "dumps": {
+            "CC-MAIN-2024-10": 5114,
+            "CC-MAIN-2024-18": 9886,
+            "CC-MAIN-2022-33": 11319,
+            "CC-MAIN-2022-40": 3681
+          }
+        }
+      },
+      "dump_doc_counts": {
+        "CC-MAIN-2024-10": 101721,
+        "CC-MAIN-2024-18": 65090,
+        "CC-MAIN-2022-05": 115623,
+        "CC-MAIN-2022-21": 102628,
+        "CC-MAIN-2022-27": 132950,
+        "CC-MAIN-2022-33": 123647,
+        "CC-MAIN-2022-40": 109953,
+        "CC-MAIN-2022-49": 123912,
+        "CC-MAIN-2023-06": 54523,
+        "CC-MAIN-2023-14": 81789,
+        "CC-MAIN-2023-23": 90925,
+        "CC-MAIN-2023-40": 102736,
+        "CC-MAIN-2023-50": 127703
+      },
+      "raw_documents": 1333200,
+      "raw_han_chars": 1510957931
+    },
+    "opus_opensubtitles": {
+      "url": "https://object.pouta.csc.fi/OPUS-OpenSubtitles/v2018/mono/zh_cn.txt.gz",
+      "license": "CC BY 4.0",
+      "bytes": 172889940,
+      "sha256": "6714021a39b65d44b616d7eb1aba0b2f5127fe0ce4891ba908357c890ff0784e",
+      "raw_lines": 16316804,
+      "reachable": true
+    },
+    "mit_sources": {
+      "pinyin-data": {
+        "url": "https://raw.githubusercontent.com/mozillazg/pinyin-data/master/pinyin.txt",
+        "license": "MIT",
+        "sha256": "57f110a03bf8f67a445fc3be2f61dad87bef172f2e9a73ebc3519a2e938d6d0f"
+      },
+      "phrase-pinyin-data": {
+        "url": "https://raw.githubusercontent.com/mozillazg/phrase-pinyin-data/4afa3226ce53c9138b939e83c3bb294dbe0da511/pinyin.txt",
+        "license": "MIT",
+        "commit": "4afa3226ce53c9138b939e83c3bb294dbe0da511",
+        "sha256": "5d4d86b1337bb2fca95bc5135564a821bfdb40597481ee3e3871bf52d4668622",
+        "sha256_matches_handoff": true
+      },
+      "jieba-dict": {
+        "url": "https://raw.githubusercontent.com/fxsjy/jieba/master/jieba/dict.txt",
+        "license": "MIT",
+        "sha256": "7197c3211ddd98962b036cdf40324d1ea2bfaa12bd028e68faa70111a88e12a8"
+      }
+    }
+  },
+  "cleaning": {
+    "rules": [
+      "OpenCC t2s (opencc-python-reimplemented)",
+      "aspect particle 著 -> 着 outside the standard 著-compounds (著名/著作/显著/专著/原著 ...); Taiwan-only pronouns 妳/祂/牠 -> 你/他/它",
+      "full-width letters/digits -> half-width; whitespace collapsed",
+      "subtitle normalisation for OPUS: ASS/SSA override tags removed, \\N hard breaks split, leading dialogue dashes stripped, private-use characters removed",
+      "sentence split on [。！？\\n]; keep 4..120 chars with Han ratio >= 0.55",
+      "spam template regex dropped",
+      "blocklist: any sentence containing one of the 33 test substrings dropped",
+      "xxhash64 exact dedup (spoken corpus deduped first, so it wins ties)"
+    ],
+    "blocklist_size": 33,
+    "blocklist_hits_after_clean": 0,
+    "final_lines_scanned_for_blocklist": 45643808,
+    "stats": {
+      "spoken": {
+        "lines": 16230881,
+        "chars": 158940640,
+        "kept": 12291802,
+        "kept_chars": 122467251,
+        "kept_han": 112026920,
+        "drop_len": 5101564,
+        "drop_han": 1455867,
+        "drop_spam": 42,
+        "drop_block": 23366,
+        "drop_empty": 85923,
+        "sentences_written": 7755729,
+        "dup_removed": 4536073
+      },
+      "general": {
+        "lines": 33473595,
+        "chars": 1834738147,
+        "kept": 44765767,
+        "kept_chars": 1508991269,
+        "kept_han": 1330537406,
+        "drop_len": 19889017,
+        "drop_han": 3729977,
+        "drop_spam": 116278,
+        "drop_block": 23246,
+        "drop_empty": 273183,
+        "sentences_written": 37888079,
+        "dup_removed": 6877688
+      }
+    }
+  },
+  "corpus": {
+    "spoken": {
+      "sentences": 7755729,
+      "utf8_bytes": 247841933,
+      "weight": 2
+    },
+    "general": {
+      "sentences": 37888079,
+      "utf8_bytes": 3954980655,
+      "weight": 1
+    }
+  },
+  "tokenization": {
+    "tool": "jieba 0.42.1 (MIT), HMM=True",
+    "custom_dictionary": "base-vocab multi-char words missing from jieba's built-in dictionary were added (3249 words, freq via jieba.suggest_freq); words already in jieba keep their native jieba frequency",
+    "weights": {
+      "general": 1,
+      "spoken": 2
+    },
+    "N_tokens_general": 682063880,
+    "N_tokens_spoken": 48887662,
+    "N_tok_weighted": 779839204
+  },
+  "outputs": {
+    "mit-base-vocab.tsv": {
+      "rows": 367726,
+      "unique_words": 361326,
+      "bytes": 7964130,
+      "by_len": {
+        "1": 20924,
+        "2": 115585,
+        "3": 131824,
+        "4": 85904,
+        "6": 1782,
+        "5": 3888,
+        "7": 1000,
+        "8": 410,
+        "9": 8,
+        "10": 1
+      }
+    },
+    "fineweb-wordfreq_tsv": {
+      "rows": 273834,
+      "single_char_rows": 13833,
+      "multi_char_rows": 260001,
+      "rows_outside_base_vocab": 0,
+      "dropped_count_lt_3": 32868,
+      "dropped_blocklist_words": 0,
+      "min_count_kept": 3
+    },
+    "fineweb-newwords.tsv": {
+      "rows": 28960,
+      "by_len": {
+        "2": 7444,
+        "3": 8706,
+        "4": 12810
+      },
+      "by_source": {
+        "pypinyin-validated": 28707,
+        "phrase-substring": 253
+      },
+      "candidates_by_len": {
+        "2": 14918,
+        "3": 71257,
+        "4": 56356
+      },
+      "params": {
+        "min_count": 150,
+        "min_pmi_bits": 3.5,
+        "min_neighbour_entropy_bits": 1.2,
+        "score": "PMI * min(H_left,H_right) * log2(count); per-length quotas 2/3/4 chars = 7500/9000/13500, topped up by score to 30000",
+        "interior_cohesion": "every adjacent bigram inside a 3/4-char candidate must have PMI >= 1.0 bit",
+        "fragment_filter": "dropped if one neighbour char covers >= 80% of the left or right contexts",
+        "freq_cap": 4000,
+        "redundancy": "drop w if a longer candidate W contains w and c(W) >= 0.8*c(w)"
+      },
+      "stage1": {
+        "n2_count_ge_150": 582552,
+        "drop_non_gb2312": 243821,
+        "drop_in_base_vocab": 106175,
+        "drop_stopword_head_tail": 263755,
+        "drop_pmi": 286785,
+        "kept": 264315,
+        "n3_count_ge_150": 1118856,
+        "n3_drop_interior_cohesion": 779222,
+        "n4_count_ge_150": 695672,
+        "n4_drop_interior_cohesion": 453007
+      },
+      "stage2": {
+        "drop_entropy": 117996,
+        "drop_fragment_dominant_neighbour": 3788,
+        "drop_redundant_substring": 0,
+        "candidates_by_len": {
+          "2": 14918,
+          "3": 71257,
+          "4": 56356
+        },
+        "selected_by_len": {
+          "2": 7500,
+          "3": 9000,
+          "4": 13500
+        },
+        "kept_for_pinyin_qc": 30000
+      },
+      "pinyin_qc": {
+        "ok_pypinyin-validated": 28707,
+        "ok_phrase-substring": 253,
+        "drop_high_risk_polyphone": 1036,
+        "drop_phrase_conflict": 1,
+        "drop_key_invalid": 3
+      }
+    },
+    "bigram.bgq": {
+      "V": 63000,
+      "N": 500000,
+      "edges_c_ge_3": 13419454,
+      "bytes": 2967524,
+      "params": {
+        "vocab": "top base-vocab words with GB2312-only Han characters by weighted token count",
+        "min_edge_count": 3,
+        "kneser_ney_D": 0.75,
+        "top_edges": 500000,
+        "scale": 8,
+        "pairs": "consecutive jieba tokens inside a sentence with both tokens in vocab"
+      }
+    }
+  },
+  "notes": [
+    "51 jieba words and 2 phrase entries were omitted because their concatenated pinyin contains the substring 'lue'/'nue' across a syllable boundary (e.g. 努尔 = nu+er), which the verification gate rejects as unnormalised.",
+    "Single-character frequencies in fineweb-wordfreq_tsv are total character occurrences; multi-word frequencies are jieba token counts; both are normalised by the weighted token total N_tok with the 1e8 scale.",
+    "No GPU stage (Mode B) was executed; reranker files are not part of this bundle."
+  ],
+  "environment": {
+    "cpu_quota": 8,
+    "memory_gib": 16
+  }
+}

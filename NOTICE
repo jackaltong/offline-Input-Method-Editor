@@ -1,247 +1,189 @@
-MiniIME — license and third party notices
-=========================================
+MiniIME — Legal, License, and Third-Party Data Notices (v1.41.1 Clean-Room Edition)
+===================================================================================
 
-Application code
-----------------
-Copyright 2026 tonghuatuo, jiayuan
+Application Code & Architecture Separation
+------------------------------------------
+Copyright (c) 2026 tonghuatuo, jiayuan.
+Application source code (Java, Android XML resources, JNI C/NEON inference code)
+is written independently for MiniIME. No third-party input method engine code is
+included.
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+The application source code is licensed under the Apache License, Version 2.0
+(full text: `LICENSE`). It is a separate work from the data assets below.
 
-    http://www.apache.org/licenses/LICENSE-2.0
+The application executable reads the offline data assets in `app/src/main/assets/`
+at runtime as independent data files (no static linking or code derivation from
+any ShareAlike work). The application code license does not override the licenses
+of the derived dictionary (CC BY-SA 4.0) and bigram (ODC-By 1.0 + CC BY 4.0)
+data assets described below.
 
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+Clean-Room Audit (v1.36.0 – v1.36.1)
+------------------------------------
+All previously imported third-party files lacking explicit open redistribution
+licenses have been permanently removed from both the repository and all shipped
+binary assets:
+- Removed: `user-reference.tsv/.json` (五笔86词库.csv / sgim_gd_wb86.bin)
+- Removed: `pinyin-reference.tsv/.json` (主拼音词组库.csv)
+- Removed: `cn-corpus-ranking.tsv/.json` (bedlate/cn-corpus)
+- Removed: `reference-readings.tsv` and residual auto-derived entries
+- Removed: `stocks.tsv` equity lists and `tools/lexicon/stocks/` (replaced with
+  an empty header-only clean-room stub)
+- Rebuilt: `english.tsv` directly from SCOWL en_US (MIT-like)
+- Rebuilt: `mixed.tsv` strictly from project-authored `tools/lexicon/mixed-curated.tsv`
 
-Application code (c) 2026, written for this project. No third-party input method
-engine code is included. Dictionary sources, including the user-provided
-references added in 1.11.0 through 1.13.0, are described separately below and
-keep their own licenses.
+Bundled Data Assets & License Summary
+-------------------------------------
+1. `app/src/main/assets/dict.bin` (Derived Compilation — CC BY-SA 4.0)
+   Built by `tools/build_dict.py` and `tools/update_dict.py` from the open-licensed
+   sources in items 1–9 below (including modern 2022–2024 multi-character corpus
+   frequencies and filtered new words from `FineWeb-2 cmn_Hani` [ODC-By 1.0] and
+   `OPUS-OpenSubtitles` [CC BY 4.0]) plus project-authored editorial supplements
+   (`colloquial.tsv`, `colloquial-patterns.tsv`, `polyphonic-corrections.tsv`,
+   `input-and-editing.tsv`, `everyday-life.tsv`, `conversation-ranking.tsv`,
+   `editorial-ranking.tsv`, `financial-*.tsv`, and `bigram-supplement.tsv`).
+   Because this compilation incorporates `CC-CEDICT` and `wordfreq`, the derived
+   binary `dict.bin` — including all modifications, filtering, merging, frequency
+   calibration, editorial ranking, and supplemental adaptations made by MiniIME —
+   is licensed and distributed under Creative Commons Attribution-ShareAlike 4.0
+   International (CC BY-SA 4.0):
+   - License URL: https://creativecommons.org/licenses/by-sa/4.0/legalcode
+   - Full License Text (bundled in repo and APK): `tools/lexicon/licenses/CC-BY-SA-4.0.txt`
+     (packaged in APK at `assets/licenses/CC-BY-SA-4.0.txt`)
+   - No additional legal terms or technological measures (DRM) are applied that
+     legally restrict others from doing anything the CC BY-SA 4.0 license permits.
 
-The full license text is in LICENSE.
+2. `app/src/main/assets/bigram.bgq` (Zero-ShareAlike Modern Corpus — ODC-By 1.0 + CC BY 4.0)
+   Quantized 63,000-vocab / 500,000-edge Chinese word bigram PMI table rebuilt in
+   v1.38.0 from non-ShareAlike modern Chinese corpora (replacing legacy Wikipedia
+   `inputx-bigrams`):
+   - `HuggingFaceFW/fineweb-2` (`cmn_Hani` subset, crawled >= 2022-01-01):
+     Open Data Commons Attribution License 1.0 (ODC-By 1.0)
+     Full text: `tools/lexicon/licenses/ODC-BY-1.0.txt` (APK: `assets/licenses/ODC-BY-1.0.txt`)
+   - `OPUS-OpenSubtitles` (Simplified Chinese conversational subtitles, 2× weight):
+     Creative Commons Attribution 4.0 International (CC BY 4.0)
+     Full text: `tools/lexicon/licenses/CC-BY-4.0.txt` (APK: `assets/licenses/CC-BY-4.0.txt`)
+   - Full corpus shard provenance and SHA-256 manifest:
+     `tools/lexicon/licenses/corpus_provenance.json` (APK: `assets/licenses/corpus_provenance.json`)
+   Contains zero Wikipedia / zero CC BY-SA 4.0 data.
 
-Bundled data
-------------
-The maintained financial-supplement.tsv added in 1.23.0 contains the requested
-term 市销率 / shixiaolv. Its fallback weight 32 is an editorial ranking value,
-not a measured corpus frequency. Existing dictionary weights are unchanged.
+3. `app/src/main/assets/reranker-4m.safetensors` (Apache-2.0 Weights)
+   4M-parameter INT8-quantized causal LM reranker (`chinese-ime-lm` v1).
+   Weights licensed under Apache-2.0; see `tools/lexicon/licenses/minime-reranker-4M-LICENSE.txt`
+   and full provenance manifest `tools/lexicon/licenses/minime-reranker-4M-provenance.json`.
+   Trained on SkyPile-150B selected shards (Skywork Community License — full
+   official license PDF bundled at `tools/lexicon/licenses/Skywork-Community-License.pdf`
+   and inside APK at `assets/licenses/Skywork-Community-License.pdf`) plus
+   project-authored synthetic short sentences. Contains zero research-only
+   datasets (zero LCCC).
 
-In 1.24.0 financial-vocabulary.tsv expands the reviewed acceptance set to 388
-financial input terms. Missing pairs use bundled wordfreq values or editorial
-fallback 32. Explicit low ranking floors and a reviewed pronunciation correction
-are maintained separately. These are not measured user frequencies; definitions
-or third-party input-method dictionaries are not copied. Scope, references and
-review notes: tools/lexicon/financial-sources.md.
+4. `app/src/main/assets/english.tsv` (MIT-like / SCOWL)
+   Derived directly from SCOWL-derived Hunspell `en_US` 2020.12.07 (`5ef55f9`)
+   via `tools/build_language_supplements.py` with project-authored priority tiers.
+   Full upstream notice: `tools/lexicon/licenses/SCOWL-en_US-README.txt`.
 
-The independent stocks.tsv supplement added in 1.20.0 derives security names
-from SSE, SZSE, BSE official market information and HKEX public lists dated
-2026-11-20. Source URLs, scope and checksums are documented in
-tools/lexicon/stocks. Names, simplified forms and pinyin input aliases are
-included; original source rights remain with their respective providers.
-No open-data license is asserted for these exchange source materials.
-The exchange's own export files (sse.json, szse.xlsx, bse.json, hkex.xlsx) are
-NOT distributed with this repository; only the derived name list, the source
-URLs and the SHA-256 values are kept, so the raw compilations can be re-fetched
-from the providers if needed.
-OpenCC (opencc-python-reimplemented 0.1.7, Apache-2.0) is used at build time
-for traditional-to-simplified conversion; no OpenCC runtime is in the APK.
+5. `app/src/main/assets/mixed.tsv` (Project-Authored)
+   Built from `tools/lexicon/mixed-curated.tsv`, authored independently for MiniIME.
 
-app/src/main/assets/dict.bin is a *derived compilation* built by tools/build_dict.py
-from the sources below and the maintained phrase supplements. It is not a verbatim copy of any of them: entries were
-merged, re-keyed to pinyin, de-duplicated, sorted and annotated with a frequency
-value. The open-data compilation through 1.10.0 is distributed under CC BY-SA
-4.0. The user-provided additions in items 9 and 10 carry their original provenance;
-this notice does not assign an open-source license to the supplied reference.
+6. `app/src/main/assets/stocks.tsv` (Empty Stub)
+   Header-only empty asset; contains zero exchange records.
 
-The incremental supplements tools/lexicon/user-reference.tsv and
-tools/lexicon/pinyin-reference.tsv are kept only so the committed dict.bin can be
-rebuilt and verified without network access. They are build inputs, not part of
-the Apache-2.0 licensed application code; they are derived from the user-supplied
-CSV files named in items 9 and 10, whose authors retain their rights. No
-open-data or open-source license is asserted for these two files. Their word and
-reading content is already part of the compiled dict.bin; removing the files
-would not remove that compiled data. Anyone redistributing the repository or the
-APK is responsible for their own basis to redistribute this data.
+7. `app/src/main/assets/next_phrases.tsv` (CC0 1.0 Universal + Project-Authored)
+   Built deterministically by `tools/build_next_phrases.py` (791 triggers /
+   3,805 mappings across chat, daily life, workplace, and formal writing) from:
+   - `tools/lexicon/next-phrases-v1-cc0.tsv` (`MiniIME-原创联想词表-v1.tsv`,
+     679 triggers / 2,855 mappings, SHA-256:
+     `df72602a2b4f9db1eaf7dd7e9f30cb6e302f1a08bf446660f1d4989e42436609`),
+     contributed under CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/).
+   - `tools/lexicon/next-phrases-anchors.tsv` (123 project-authored short everyday anchors).
+   Zero third-party copyrighted corpora.
 
-Bigram model: app/src/main/assets/bigram.bgq
--------------------------------------------
-Numeric bigram table derived from the Inputx bigram corpus (inputx-pinyin
-project). The underlying corpora are zh-wikipedia (CC BY-SA 4.0) and
-zh-opensubtitles (CC BY 4.0); the accompanying code/licenses are MIT and
-Apache-2.0. Attribution is required at the dataset level: this table
-incorporates Wikipedia and OpenSubtitles data in aggregate numeric form.
-The table is a derived frequency estimate, not a verbatim copy of either
-corpus, and no source text is bundled.
-License texts and the per-source list: tools/lexicon/licenses/
-inputx-bigrams-LICENSES.md, inputx-bigrams-LICENSE-MIT.txt and
-inputx-bigrams-LICENSE-APACHE.txt.
+8. `app/src/main/assets/skins/christmas_{gold,classic,pink}.jpg` (Project-Authored)
+   Original high-resolution Christmas tree keyboard theme artworks authored for
+   MiniIME v1.39.0 (金色 / 原色 / 粉色), paired with real-time procedural sparkle
+   and stardust overlays in `DynamicSkinRenderer.java`.
 
-Neural reranker: app/src/main/assets/reranker-4m.safetensors
-------------------------------------------------------------
-4M-parameter reranker trained from scratch for this project. Weights are
-released under Apache-2.0, subject to the upstream dataset terms below.
-Training data: 8 shards of SkyPile-150B (https://huggingface.co/datasets/
-Skywork/SkyPile-150B, Skywork Community License, commercial use supported),
-plus project-authored synthetic IME/finance/chat sentences and project lexicon
-tuning. No LCCC (thu-coai/CDial-GPT) or other research-only corpus was used.
-Artifact: 4,494,344 bytes, SHA-256
-d8f5fe325dee1fe132185788a7ee94bc0c16bb2565624537893d69c663c1d002.
-The weights are a trained derivative; the SkyPile source text is not redistributed.
-Full provenance: tools/lexicon/licenses/minime-reranker-4M-LICENSE.txt and
-minime-reranker-4M-provenance.json.
-
-Ranking reference added in 1.17.2
--------------------------------
-bedlate/cn-corpus, https://github.com/bedlate/cn-corpus
-Pinned revision: 3b4b7dd98307324082850619bedea15709a5ece6.
-The repository credits http://www.aihanyu.org/cncorpus/Resources.aspx
-and its spreadsheets credit www.cncorpus.org. The modern word and character
-frequency sheets state a 20-million-character corpus; the word sheet lists
-counts >50 and the character sheet counts >5. Ancient Chinese is not used.
-No explicit license was found in the pinned repository; this user-provided
-reference is not labeled as MIT, CC-BY-SA, or another open-data license.
-Changes: conservative frequency floors for weak existing entries and inferred
-minority-pronunciation caps, using contextual pypinyin 0.55.0 readings corroborated
-against the existing dictionary. Inferred pronunciation weights and the separate
-editorial conversation floors are ranking parameters, not measured corpus counts.
-Full URLs, source hashes, methods, and evidence: tools/lexicon/cn-corpus-ranking.json.
-The original spreadsheets are not bundled in the APK.
-
+Detailed Upstream Attributions
+------------------------------
 1. CC-CEDICT
    https://www.mdbg.net/chinese/dictionary?page=cc-cedict
-   License: Creative Commons Attribution-ShareAlike 4.0 International
-            https://creativecommons.org/licenses/by-sa/4.0/legalcode
-   Used for: word -> pinyin readings
-   Changes: converted to UTF-8 lowercase pinyin, "u:" mapped to "v", merged with
-            the sources below, subset of entries kept by frequency.
+   License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+   https://creativecommons.org/licenses/by-sa/4.0/legalcode
+   Full text: `tools/lexicon/licenses/CC-BY-SA-4.0.txt`
+   Used for: word -> pinyin readings.
+   Changes (distributed under CC BY-SA 4.0): converted to UTF-8 lowercase pinyin,
+   "u:" mapped to "v", merged and frequency-calibrated with the sources below.
 
 2. mozillazg/phrase-pinyin-data
    https://github.com/mozillazg/phrase-pinyin-data
-   License: MIT
-   Used for: additional word -> pinyin readings
-   Changes: split into word/reading pairs, used to derive per-character readings
-            observed inside real words.
+   License: MIT (full notice: `tools/lexicon/licenses/phrase-LICENSE.txt`)
+   Used for: additional word -> pinyin readings and observed character readings.
 
 3. mozillazg/pinyin-data
    https://github.com/mozillazg/pinyin-data
    License: MIT
-   Used for: single character readings
-   Changes: first reading per character kept as the default, remaining readings
-            kept as alternatives; character order preserved.
+   Used for: single character readings.
 
 4. fxsjy/jieba
    https://github.com/fxsjy/jieba
    License: MIT
-   Used for: legacy fallback weights for words not covered by source 8.
+   Used for: legacy fallback weights for words not covered by `wordfreq`.
 
 5. THUOCL — Tsinghua Open Chinese Lexicon
    https://github.com/thunlp/THUOCL
    Copyright (c) 2018 THUNLP
-   License: MIT (full notice: tools/lexicon/licenses/THUOCL-LICENSE.txt)
+   License: MIT (full notice: `tools/lexicon/licenses/THUOCL-LICENSE.txt`)
    Citation: Shiyi Han, Yuhui Zhang, Yunshan Ma, Cunchao Tu, Zhipeng Guo,
              Zhiyuan Liu, Maosong Sun. THUOCL: Tsinghua Open Chinese Lexicon. 2016.
    Used for: IT, finance, idioms, place names, medicine, food, law, cars, animals.
-   Changes: Chinese-only terms filtered, pinyin added, document frequencies
-            transformed into conservative editorial ranking weights, deduplicated.
 
 6. modood/Administrative-divisions-of-China
    https://github.com/modood/Administrative-divisions-of-China
-   License: WTFPL version 2 (full notice: tools/lexicon/licenses/admin-LICENSE.txt)
-   Used for: province, prefecture and county names from the 2023 snapshot.
-   Changes: geographic names only; codes discarded; selected short names added;
-            pinyin and editorial ranking weights added. Not a current registry.
+   License: WTFPL version 2 (full notice: `tools/lexicon/licenses/admin-LICENSE.txt`)
+   Used for: province, prefecture, and county geographic names (2023 snapshot).
 
 7. mozillazg/python-pinyin (pypinyin 0.55.0)
    https://github.com/mozillazg/python-pinyin
-   License: MIT (full notice: tools/lexicon/licenses/pypinyin-LICENSE.txt)
-   Used only during dictionary generation: context-aware fallback readings for
-   terms absent from phrase-pinyin-data. Not bundled as Android executable code.
-   Changes: tone-less pinyin, u-umlaut represented by v, reviewed readings applied.
+   License: MIT (full notice: `tools/lexicon/licenses/pypinyin-LICENSE.txt`)
+   Used only at dictionary generation time; not shipped as Android runtime code.
 
 8. wordfreq 3.1.1 — Copyright 2022 Robyn Speer
    https://github.com/rspeer/wordfreq
-   https://pypi.org/project/wordfreq/3.1.1/
-   Data license: Creative Commons Attribution-ShareAlike 4.0 International
-                https://creativecommons.org/licenses/by-sa/4.0/legalcode
-   Used for: Chinese zh/large estimates for 218,426 base dictionary words and
-             4,884 additional words from the user reference in 1.11.0, and
-             25,344 new-word reading records in 1.12.0. Version 1.13.0 also uses
-             English en/large estimates and zh/large estimates for the small
-             English and mixed-text completion supplements.
-   Changes: intersected with our vocabulary, multiplied by 100,000,000, rounded
-            and floored at 1; replaces legacy weights for covered words.
-            This is not reading frequency. Extra readings of existing words
-            added in 1.12.0 instead use a conservative cap (see item 10).
-   Data is a multi-source snapshot through approximately 2021, not live IME
-   selection statistics. Uncovered words retain legacy/editorial weights.
+   Data license: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+   https://creativecommons.org/licenses/by-sa/4.0/legalcode
+   Full text: `tools/lexicon/licenses/CC-BY-SA-4.0.txt`
+   Used for: Chinese `zh/large` frequency calibration of base vocabulary.
    Credit: Robyn Speer; OpenSubtitles; SUBTLEX authors Marc Brysbaert et al.,
    including Qing Cai and Marc Brysbaert (2010), SUBTLEX-CH:
    https://doi.org/10.1371/journal.pone.0010729
-   SUBTLEX is freely available data:
-   http://crr.ugent.be/programs-data/subtitle-frequencies
-   The complete upstream attribution is in tools/lexicon/licenses/wordfreq-NOTICE.md.
-   The wordfreq Python library is used only at build time, not shipped as code.
-   Provenance and SHA-256 digests: tools/lexicon/wordfreq.json.
+   Full upstream attribution: `tools/lexicon/licenses/wordfreq-NOTICE.md`.
+   Used only at build time; not shipped as executable code.
 
-9. User-provided reference: 五笔86词库.csv
-   Source SHA-256:
-   13a37b0d8f06c67ebf7629e78501a87d3fda6433c14de032704ab13352fdc78a
-   The CSV names assets/raw/sgim_gd_wb86.bin as its source; it does not state
-   a redistribution license. No independent license attribution is inferred.
-   Used for: 26,403 distinct word/character strings absent from the 1.10.0 base.
-   Changes: deduplicated by exact text, pinyin added with pypinyin 0.55.0 and
-   reviewed input spellings; Wubi codes and unconfirmed raw scores discarded.
-   Existing word readings and weights are unchanged. Four entries without
-   resolved pinyin are excluded and recorded in the import audit.
-   Weights: direct wordfreq estimates where available; otherwise a conservative
-   fallback of 8, explicitly not corpus frequency.
-   Generated supplement/provenance: tools/lexicon/user-reference.tsv and .json.
+9. Modern Chinese Conversational & Web Corpus (`bigram.bgq`, `fineweb-wordfreq-multi.tsv`,
+   `fineweb-newwords.tsv`)
+   - HuggingFaceFW/fineweb-2 (`cmn_Hani`, crawled >= 2022-01-01):
+     https://huggingface.co/datasets/HuggingFaceFW/fineweb-2
+     License: Open Data Commons Attribution License 1.0 (ODC-By 1.0)
+     Full text: `tools/lexicon/licenses/ODC-BY-1.0.txt`
+   - OPUS-OpenSubtitles (zh_cn):
+     https://opus.nlpl.eu/OpenSubtitles.php
+     License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+     Full text: `tools/lexicon/licenses/CC-BY-4.0.txt`
+   - Shard & build provenance: `tools/lexicon/licenses/corpus_provenance.json`
 
-10. User-provided reference: 主拼音词组库.csv
-    Source SHA-256:
-    252c889a774b1af9d6f8b62ef117cc7be50548f403a66424b056586ff045a3fc
-    No redistribution license supplied; no open-data license is inferred.
-    Used for: 369,569 distinct words absent from the 1.11.0 dictionary,
-    represented by 378,517 readings; 2,582 extra readings of 2,549 existing words.
-    Changes: exact word + normalized-pinyin deduplication; source readings kept,
-    lue/nue normalized to lve/nve; 7,885 mixed/unsupported entries excluded.
-    Existing word/reading/weight triples are unchanged. Original scores ignored.
-    New words use exact wordfreq 3.1.1 estimates where covered, otherwise 8.
-    Extra readings of existing words use min(8, baseline maximum word weight).
-    These capped/fallback weights are not measured corpus frequencies.
-    Source readings are not all independently reviewed.
-    Generated supplement/provenance: tools/lexicon/pinyin-reference.tsv and .json.
-    Version 1.13.0 additionally imports the 1,167 previously excluded Han-mixed
-    words and 5,460 case-deduplicated English words validated by source 11.
-    English seeds "a" and "I" are maintained project additions.
-    Mixed input preserves source Han pinyin and literal letters; decimal
-    digits are converted to digit-by-digit Mandarin names for keyboard entry.
-    Generated assets: app/src/main/assets/mixed.tsv and english.tsv.
-    Provenance: tools/lexicon/language-supplements.json.
-
-11. SCOWL-derived Hunspell en_US spelling dictionary 2020.12.07 [5ef55f9]
+10. SCOWL-derived Hunspell en_US spelling dictionary 2020.12.07 [5ef55f9]
     https://github.com/LibreOffice/dictionaries/tree/master/en
     https://wordlist.sourceforge.net/
-    Used at generation time to validate lowercase English spellings with
-    spylls 0.1.7 (MIT). Proper names/abbreviations not accepted in lowercase
-    are excluded; this is a conservative American-English spelling subset.
-    The full upstream attribution and permissions are reproduced in
-    tools/lexicon/licenses/SCOWL-en_US-README.txt and bundled in the APK.
-    The spelling inputs are retained under tools/lexicon/english-spelling;
-    they are not bundled as runtime assets. Source hashes are in the manifest.
+    Full upstream notice: `tools/lexicon/licenses/SCOWL-en_US-README.txt`.
 
-Expansion sources are pinned to commits with URLs and SHA-256 digests in
-tools/lexicon/sources.json. Full MIT notices for the refreshed phrase-pinyin-data
-and pypinyin sources are retained in tools/lexicon/licenses/.
-tools/lexicon/common-scenes.txt and readings.tsv are maintained project data;
-their numeric weights are editorial choices, not measured corpus frequency.
+11. SkyPile-150B (Training Corpus for `reranker-4m.safetensors`)
+    https://huggingface.co/datasets/Skywork/SkyPile-150B
+    License: Skywork Community License
+    Full official license PDF: `tools/lexicon/licenses/Skywork-Community-License.pdf`
+    Model license & provenance: `tools/lexicon/licenses/minime-reranker-4M-LICENSE.txt`
+    and `tools/lexicon/licenses/minime-reranker-4M-provenance.json`.
 
-MIT license (applies to sources 2, 3 and 4)
--------------------------------------------
+MIT License (applies to sources 2, 3, 4, 5, 7)
+----------------------------------------------
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 this software and associated documentation files (the "Software"), to deal in the
 Software without restriction, including without limitation the rights to use,
@@ -259,10 +201,10 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER I
 AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-Build key
----------
-Release builds are signed with a project key that is not distributed in this
-repository; keep it private and reuse it for every release so installed users
-can upgrade in place. tools/build_apk.sh generates a throwaway development key
-(password: minime123) only when no key is present, and that key must not be
-used for anything that needs to be trusted.
+Release Signing Key Policy
+--------------------------
+No signing keystore or password is stored in this repository. Commercial and
+distribution builds MUST supply an external private release keystore via:
+  RELEASE_KEYSTORE=/secure/path/release.jks \
+  RELEASE_KS_PASS=... RELEASE_KEY_ALIAS=... RELEASE_KEY_PASS=... \
+  bash tools/build_apk.sh

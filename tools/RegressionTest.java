@@ -221,6 +221,82 @@ public final class RegressionTest {
         first(memory, "yan", "䶮", true);
         first(memory, "liang", "凉", false);
 
+        // v1.38.2: Multi-boundary prefix candidates (e.g. gongchaia -> 公差 gongcha / gongchai)
+        boolean sawGongcha = false, sawGongchai = false;
+        for (PinyinEngine.Prefix p : engine.prefixCandidates("gongchaia", Dict.MODE_FULL, Collections.<String>emptyList())) {
+            if ("公差".equals(p.word) && "gongcha".equals(p.key) && p.consumed == 7
+                    && "gongchaia".substring(p.consumed).equals("ia")) sawGongcha = true;
+            if ("公差".equals(p.word) && "gongchai".equals(p.key) && p.consumed == 8
+                    && "gongchaia".substring(p.consumed).equals("a")) sawGongchai = true;
+        }
+        check("gongchaia exposes both gongcha(ia) and gongchai(a) boundaries", sawGongcha && sawGongchai);
+
+        // v1.38.2: Manual leading prefix consumption lengths for 74243/shai and 242/c,ch,cha
+        PinyinEngine.Prefix shaiPrefix = null;
+        for (PinyinEngine.Prefix p : engine.leadingCharacters("74243", "shai")) {
+            if ("晒".equals(p.word)) { shaiPrefix = p; break; }
+        }
+        check("74243 shai prefix consumes 4 leaving 3",
+                shaiPrefix != null && shaiPrefix.consumed == 4 && "7424".equals(shaiPrefix.typed)
+                && "74243".substring(shaiPrefix.consumed).equals("3"));
+        check("remainder 3 yields 饿", engine.candidatesT9("3", 8).contains("饿"));
+
+        PinyinEngine.Prefix chaFromC = null, chaFromCh = null, chaFromCha = null;
+        for (PinyinEngine.Prefix p : engine.leadingCharacters("242", "c")) {
+            if ("差".equals(p.word)) { chaFromC = p; break; }
+        }
+        for (PinyinEngine.Prefix p : engine.leadingCharacters("242", "ch")) {
+            if ("差".equals(p.word)) { chaFromCh = p; break; }
+        }
+        for (PinyinEngine.Prefix p : engine.leadingCharacters("242", "cha")) {
+            if ("差".equals(p.word)) { chaFromCha = p; break; }
+        }
+        check("242 c->差 consumes 1 leaving 42",
+                chaFromC != null && chaFromC.consumed == 1 && "2".equals(chaFromC.typed)
+                && "242".substring(chaFromC.consumed).equals("42"));
+        check("242 ch->差 consumes 2 leaving 2",
+                chaFromCh != null && chaFromCh.consumed == 2 && "24".equals(chaFromCh.typed)
+                && "242".substring(chaFromCh.consumed).equals("2"));
+        check("242 cha->差 consumes all 3",
+                chaFromCha != null && chaFromCha.consumed == 3 && "242".equals(chaFromCha.typed));
+
+        // v1.38.2: UserLexicon failed flush must retain dirty flag and persist after recovery
+        File failDir = Files.createTempDirectory("minime-flush-recover").toFile();
+        UserLexicon flaky = new UserLexicon(failDir);
+        flaky.learn("晒饿", "shaie");
+        flaky.learnBigram("晒", "饿");
+        check("delete failDir to simulate transient IO outage", failDir.delete());
+        flaky.flush(); // must fail silently without clearing dirty / profileDirty
+        check("recreate failDir to simulate recovery", failDir.mkdirs());
+        flaky.flush(); // must actually write both files now
+        UserLexicon recovered = new UserLexicon(failDir);
+        recovered.load();
+        check("learned T9 word survives transient flush failure",
+                recovered.count("晒饿") == 1 && !recovered.exact("74243", Dict.MODE_T9).isEmpty()
+                && "晒饿".equals(recovered.exact("74243", Dict.MODE_T9).get(0).word));
+        check("learned bigram survives transient flush failure",
+                recovered.userBigramBonus("晒", "饿") > 0.0);
+
+        // v1.38.2: dict & profile settle dirty flags independently when only one file fails
+        File splitDir = Files.createTempDirectory("minime-flush-split").toFile();
+        File profileBlocker = new File(splitDir, "userprofile.tsv");
+        File blockerChild = new File(profileBlocker, "lock");
+        check("create non-empty directory blocking profileFile", profileBlocker.mkdir() && blockerChild.createNewFile());
+        UserLexicon split = new UserLexicon(splitDir);
+        split.learn("智谱", "zhipu");
+        split.learnBigram("明天", "加班");
+        split.flush(); // userdict.tsv succeeds, userprofile.tsv fails
+        UserLexicon afterDictOnly = new UserLexicon(splitDir);
+        afterDictOnly.load();
+        check("dict persisted while profile blocked", afterDictOnly.count("智谱") == 1);
+        check("profile not yet persisted while blocked", afterDictOnly.userBigramBonus("明天", "加班") == 0.0);
+        check("remove profile blocker", blockerChild.delete() && profileBlocker.delete());
+        split.flush(); // profileDirty must still be true so retry writes userprofile.tsv
+        UserLexicon afterBoth = new UserLexicon(splitDir);
+        afterBoth.load();
+        check("profile persisted on retry after blocker removed",
+                afterBoth.count("智谱") == 1 && afterBoth.userBigramBonus("明天", "加班") > 0.0);
+
         Random random = new Random(20261115);
         for (int i = 0; i < 120; i++) {
             StringBuilder input = new StringBuilder();

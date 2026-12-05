@@ -1,0 +1,21 @@
+{
+  "version": "1.41.1",
+  "versionCode": 63,
+  "package": "com.minime.ime",
+  "minSdk": 21,
+  "targetSdk": 34,
+  "apk": "MiniIME-1.41.1.apk",
+  "sizeBytes": 13175577,
+  "sha256": "7830f5ee58e72794a2dc2b84f6b65088df8f6379576363149306e74a457c371e",
+  "releasedAt": "2026-12-05",
+  "signingCertSha256": "a6acb53cecc08fb30b2e64bfb1c85148d6a552724bdcd3968952b28d336c24b0",
+  "notes": "CHANGELOG.md",
+  "highlights": [
+    "新增纯离线下一词/下一句智能联想（next_phrases.tsv，CC0 1.0 + 项目原创，791 触发词 / 3,805 映射）",
+    "剪贴板面板升级为「最近记录 + 快捷回复」双页签",
+    "新增自用高频单字提权与自用高频词呼吸灯辅助提醒（可关闭）",
+    "新增「圣诞树（金色 / 原色 / 粉色）」三款高清动态皮肤",
+    "词库重建至 505,568 条，Bigram 改由 FineWeb-2（ODC-By 1.0）+ OpenSubtitles（CC BY 4.0）构建，彻底移除 CC BY-SA 语料依赖",
+    "仅申请 USE_BIOMETRIC 权限，无网络、存储、通讯录权限"
+  ]
+}

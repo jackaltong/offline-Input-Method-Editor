@@ -73,6 +73,18 @@ public final class KeyboardView extends View {
         void onSettings();
 
         void onSegment();
+
+        /** One-tap paste of newly copied clipboard text shown in the idle toolbar. */
+        default void onQuickClipPaste() {}
+
+        /** Dismiss the one-tap clipboard suggestion without pasting. */
+        default void onQuickClipDismiss() {}
+
+        /** Manually clear post-commit next-word prediction candidates. */
+        default void onClearPredictions() {}
+
+        /** Open the dual-tab paste hub (recent clipboard history + custom quick replies). */
+        default void onPasteHub() { onEditing(); }
     }
 
     private static final int KEY_CHAR = 0;
@@ -87,6 +99,7 @@ public final class KeyboardView extends View {
     private static final int KEY_EDIT = 9;
     private static final int KEY_CLEAR = 10;
     private static final int KEY_ENGLISH = 11, KEY_CHINESE = 12;
+    private static final int KEY_PASTE_HUB = 13;
     public static final int PAGE_LETTERS = 0, PAGE_NUMBERS = 1, PAGE_SYMBOLS = 2;
 
     private static final String[] Q_ROW0 = {"q", "w", "e", "r", "t", "y", "u", "i", "o", "p"};
@@ -190,6 +203,11 @@ public final class KeyboardView extends View {
     private final float toolbarHeight;
     private final float footerHeight;
     private final RectF homeRect = new RectF(), clockRect = new RectF();
+    private final RectF quickClipPasteRect = new RectF(), quickClipDismissRect = new RectF();
+    private final RectF clipIconRect = new RectF();
+    private final Paint clipIconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private String quickClipPreview;
+    private final android.text.TextPaint clipTextPaint = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
     private boolean clockVisible;
     private int footerPressed = -1;
     private float footerDownX, footerDownY;
@@ -256,8 +274,16 @@ public final class KeyboardView extends View {
     private final RectF clipboardRect = new RectF(), keyboardRect = new RectF();
     private final RectF emojiRect = new RectF();
     private final RectF hideRect = new RectF();
+    private final RectF clearPredRect = new RectF();
     private final RectF segmentRect = new RectF();
     private final RectF previousRect = new RectF(), nextRect = new RectF();
+    private boolean predictionMode;
+    private boolean frequentHintEnabled = true;
+    private final java.util.Set<String> frequentCandidates = new java.util.HashSet<>();
+    private final Paint hintPulsePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private long hintPulseStartMs;
+    private int maxExpandedPageDepth;
+    static final long HINT_PULSE_DURATION_MS = 1100L;
     private int panelPressed = -1;
     private float panelDownX, panelDownY;
 
@@ -299,7 +325,7 @@ public final class KeyboardView extends View {
     public KeyboardView(Context context, AttributeSet attrs) {
         super(context, attrs);
         density = context.getResources().getDisplayMetrics().density;
-        dynamicSkin = new DynamicSkinRenderer(density);
+        dynamicSkin = new DynamicSkinRenderer(context.getApplicationContext(), density);
         barHeight = 44 * density;
         rowHeight = 52 * density;
         stripHeight = 26 * density;
@@ -362,7 +388,7 @@ public final class KeyboardView extends View {
     }
 
     public int floatingHeight() { return Math.round(stripHeight); }
-    public boolean hasFloatingComposition() { return hasEditStrip() && !idle(); }
+    public boolean hasFloatingComposition() { return hasEditStrip() && !editText.isEmpty(); }
     public void setClockVisible(boolean visible) {
         resetClockTaps();
         clockVisible = visible;
@@ -463,7 +489,7 @@ public final class KeyboardView extends View {
     private void punctuationRow() {
         for (char c : (chinese ? "，。？！" : ",.?!").toCharArray())
             addKey(KEY_CHAR, String.valueOf(c), null, c, 1);
-        addKey(KEY_EDIT, "剪贴板", null, '\0', 1.4f);
+        addKey(KEY_PASTE_HUB, "贴", null, '\0', 1.4f);
         addKey(hasStrip() ? KEY_CLEAR : KEY_LAYOUT, hasStrip() ? "重输" : "键盘",
                 null, '\0', 1.4f);
     }
@@ -559,7 +585,7 @@ public final class KeyboardView extends View {
         return x;
     }
     private boolean inEditStrip(float y) {
-        return hasEditStrip() && !idle() && y >= editTop() && y < editTop() + stripHeight;
+        return hasEditStrip() && !editText.isEmpty() && y >= editTop() && y < editTop() + stripHeight;
     }
     private int caretAt(float x) {
         float target = x + editScroll, left = 16 * density;
@@ -632,19 +658,49 @@ public final class KeyboardView extends View {
         invalidate();
     }
 
+    /** Sets or clears the one-tap clipboard preview shown in the idle toolbar across all layouts. */
+    public void setQuickClipPreview(String preview) {
+        String next = (preview == null || preview.isEmpty()) ? null : preview;
+        if (next == null ? quickClipPreview == null : next.equals(quickClipPreview)) return;
+        quickClipPreview = next;
+        invalidate();
+    }
+
+    public void setPredictionMode(boolean active) {
+        if (predictionMode == active) return;
+        predictionMode = active;
+        if (active) hintPulseStartMs = 0L;
+        invalidate();
+    }
+
+    public void setFrequentHintEnabled(boolean enabled) {
+        frequentHintEnabled = enabled;
+        if (!enabled) hintPulseStartMs = 0L;
+    }
+
+    public void setFrequentCandidates(java.util.Set<String> words) {
+        frequentCandidates.clear();
+        if (words != null) frequentCandidates.addAll(words);
+    }
+
     public void setCandidates(List<String> list) {
         float oldTop = keyTop();
         if (list == null || !candidates.equals(list)) {
             candidateScroll = 0;
             pageStart = 0;
             pageHistory.clear();
+            maxExpandedPageDepth = 0;
+            hintPulseStartMs = 0L;
         }
         candidates.clear();
         if (list != null) {
             candidates.addAll(list);
         }
         rebuildCandidateWidths();
-        if (candidates.isEmpty()) expanded = false;
+        if (candidates.isEmpty()) {
+            expanded = false;
+            hintPulseStartMs = 0L;
+        }
         if (oldTop != keyTop()) requestLayout();
         invalidate();
     }
@@ -880,6 +936,10 @@ public final class KeyboardView extends View {
         super.onDraw(canvas);
         boolean hasDynamic = dynamicSkin.isActive();
         int fgText = hasDynamic ? 0xFFF2F6FC : theme.text();
+        int mutedFg = hasDynamic ? 0xFFAAB8CC : theme.muted();
+        int accentFg = hasDynamic ? theme.accentOnDark() : theme.accent;
+        hintPaint.setColor(mutedFg);
+        subPaint.setColor(mutedFg);
         canvas.drawRect(0, candidateTop(), getWidth(), getHeight(), barPaint);
         drawCompositionEditor(canvas);
         float top = candidateTop(), bottom = keyTop();
@@ -904,9 +964,23 @@ public final class KeyboardView extends View {
         clipboardRect.setEmpty();
         keyboardRect.setEmpty();
         emojiRect.setEmpty();
+        quickClipPasteRect.setEmpty();
+        quickClipDismissRect.setEmpty();
+        clearPredRect.setEmpty();
         hideRect.set(getWidth() - 44 * density, top, getWidth(), bottom);
-        expandRect.set(hideRect.left - 42 * density, top, hideRect.left, bottom);
-        if (idle()) {
+        boolean showClearPred = !idle() && !candidates.isEmpty() && predictionMode;
+        if (showClearPred) {
+            clearPredRect.set(hideRect.left - 38 * density, top, hideRect.left, bottom);
+            expandRect.set(clearPredRect.left - 38 * density, top, clearPredRect.left, bottom);
+        } else {
+            expandRect.set(hideRect.left - 42 * density, top, hideRect.left, bottom);
+        }
+        boolean showQuickClip = idle() && quickClipPreview != null && !quickClipPreview.isEmpty();
+        if (showQuickClip) {
+            quickClipDismissRect.set(hideRect.left - 40 * density, top, hideRect.left, bottom);
+            quickClipPasteRect.set(8 * density, top + 5 * density, quickClipDismissRect.left - 2 * density, bottom - 5 * density);
+            expandRect.setEmpty();
+        } else if (idle()) {
             settingsRect.set(0, top, hideRect.left / 4f, bottom);
             clipboardRect.set(settingsRect.right, top, hideRect.left / 2f, bottom);
             keyboardRect.set(clipboardRect.right, top, hideRect.left * 3 / 4f, bottom);
@@ -930,7 +1004,7 @@ public final class KeyboardView extends View {
                 float w = candidateWidths[i];
                 candidateRects.get(i).set(x, top, x + w, bottom);
                 if (x + w >= 0f && x <= expandRect.left) {
-                    textPaint.setColor(i == 0 ? theme.accent : fgText);
+                    textPaint.setColor(i == 0 ? accentFg : fgText);
                     canvas.drawText(candidateLabels[i], x + 9 * density, baseline, textPaint);
                 }
                 x += w;
@@ -941,7 +1015,7 @@ public final class KeyboardView extends View {
         } else {
             candidateRects.clear();
             if (expanded) {
-                canvas.drawText("候选词 · 第 " + (pageHistory.size() + 1) + " 页",
+                canvas.drawText((predictionMode ? "联想词 · 第 " : "候选词 · 第 ") + (pageHistory.size() + 1) + " 页",
                         48 * density, baseline, hintPaint);
             } else if (!idle()) {
                 canvas.drawText("继续输入拼音", 12 * density, baseline, hintPaint);
@@ -949,7 +1023,41 @@ public final class KeyboardView extends View {
         }
         canvas.restore();
         textPaint.setColor(fgText);
-        if (idle()) {
+        if (showQuickClip) {
+            // Pill card for one-tap clipboard paste across 9-key, 26-key, English, numbers & symbols
+            int pillBg = hasDynamic ? 0xCC162236 : theme.surface();
+            if (panelPressed == -12) pillBg = KeyboardTheme.blend(pillBg, fgText, .16f);
+            chipBgPaint.setColor(pillBg);
+            canvas.drawRoundRect(quickClipPasteRect, 10 * density, 10 * density, chipBgPaint);
+            // Minimalist double-sheet clipboard icon on the left
+            float iconLeft = quickClipPasteRect.left + 11 * density;
+            float iconCy = quickClipPasteRect.centerY();
+            float iw = 10.5f * density, ih = 12.5f * density;
+            clipIconPaint.setStyle(Paint.Style.STROKE);
+            clipIconPaint.setStrokeWidth(1.5f * density);
+            clipIconPaint.setColor(accentFg);
+            clipIconRect.set(iconLeft, iconCy - ih * 0.55f, iconLeft + iw, iconCy + ih * 0.35f);
+            canvas.drawRoundRect(clipIconRect, 2f * density, 2f * density, clipIconPaint);
+            clipIconRect.set(iconLeft + 3.2f * density, iconCy - ih * 0.32f,
+                    iconLeft + iw + 3.2f * density, iconCy + ih * 0.58f);
+            canvas.drawRoundRect(clipIconRect, 2f * density, 2f * density, clipIconPaint);
+            // Ellipsized single-line clipboard text preview
+            float textLeft = iconLeft + iw + 11 * density;
+            float availW = Math.max(24 * density, quickClipPasteRect.right - textLeft - 10 * density);
+            clipTextPaint.setColor(fgText);
+            clipTextPaint.setTextSize(15.5f * density);
+            clipTextPaint.setTextAlign(Paint.Align.LEFT);
+            CharSequence shown = android.text.TextUtils.ellipsize(
+                    quickClipPreview, clipTextPaint, availW, android.text.TextUtils.TruncateAt.END);
+            float textY = quickClipPasteRect.centerY() - (clipTextPaint.descent() + clipTextPaint.ascent()) / 2f;
+            canvas.drawText(shown, 0, shown.length(), textLeft, textY, clipTextPaint);
+            // Clean '×' dismiss button
+            textPaint.setColor(hasDynamic ? 0xFFAAB8CC : theme.muted());
+            textPaint.setTextSize(19 * density);
+            canvas.drawText("×", quickClipDismissRect.centerX(),
+                    quickClipDismissRect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f, textPaint);
+            textPaint.setColor(fgText);
+        } else if (idle()) {
             textPaint.setTextSize(14 * density);
             float cy = (top + bottom) / 2 - (textPaint.descent() + textPaint.ascent()) / 2;
             canvas.drawText("⚙ 设置", settingsRect.centerX(), cy, textPaint);
@@ -958,6 +1066,21 @@ public final class KeyboardView extends View {
             canvas.drawText("☺ 表情", emojiRect.centerX(), cy, textPaint);
         } else if (!candidates.isEmpty()) {
             canvas.drawText(expanded ? "⌃" : "⌄", expandRect.centerX(), baseline, textPaint);
+            if (showClearPred) {
+                if (panelPressed == -14) {
+                    chipBgPaint.setColor(KeyboardTheme.blend(hasDynamic ? 0xFF151E30 : theme.surface(), fgText, .18f));
+                    canvas.drawRoundRect(
+                            clearPredRect.left + 4 * density, clearPredRect.top + 6 * density,
+                            clearPredRect.right - 4 * density, clearPredRect.bottom - 6 * density,
+                            8 * density, 8 * density, chipBgPaint);
+                }
+                textPaint.setColor(mutedFg);
+                textPaint.setTextSize(19 * density);
+                canvas.drawText("×", clearPredRect.centerX(),
+                        clearPredRect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f, textPaint);
+                textPaint.setColor(fgText);
+                textPaint.setTextSize(20 * density);
+            }
         }
         textPaint.setTextSize(24 * density);
         canvas.drawText("↓", hideRect.centerX(),
@@ -1026,6 +1149,34 @@ public final class KeyboardView extends View {
                 arrow.lineTo(cx - 4 * density, cy + 8 * density);
                 canvas.drawPath(arrow, textPaint);
                 textPaint.setStyle(Paint.Style.FILL);
+                continue;
+            }
+            if (k.type == KEY_PASTE_HUB) {
+                // Custom minimalist "贴" clipboard-badge logo (zero-GC pre-allocated paints/rects).
+                float cx = k.rect.centerX(), cy = k.rect.centerY();
+                float bw = 22f * density, bh = 22f * density;
+                clipIconRect.set(cx - bw / 2f, cy - bh / 2f + 1.2f * density,
+                        cx + bw / 2f, cy + bh / 2f + 1.2f * density);
+                clipIconPaint.setStyle(Paint.Style.FILL);
+                clipIconPaint.setColor((0x20 << 24) | (accentFg & 0x00FFFFFF));
+                canvas.drawRoundRect(clipIconRect, 5f * density, 5f * density, clipIconPaint);
+                clipIconPaint.setStyle(Paint.Style.STROKE);
+                clipIconPaint.setStrokeWidth(1.5f * density);
+                clipIconPaint.setColor(accentFg);
+                canvas.drawRoundRect(clipIconRect, 5f * density, 5f * density, clipIconPaint);
+                // Top clipboard clip notch
+                clipIconRect.set(cx - 4.8f * density, cy - bh / 2f - 0.6f * density,
+                        cx + 4.8f * density, cy - bh / 2f + 2.8f * density);
+                clipIconPaint.setStyle(Paint.Style.FILL);
+                clipIconPaint.setColor(accentFg);
+                canvas.drawRoundRect(clipIconRect, 1.6f * density, 1.6f * density, clipIconPaint);
+                // Bold "贴" glyph inside badge
+                textPaint.setTextSize(13.5f * density);
+                textPaint.setFakeBoldText(true);
+                textPaint.setColor(fgText);
+                float ty = (cy + 2.2f * density) - (textPaint.descent() + textPaint.ascent()) / 2f;
+                canvas.drawText("贴", cx, ty, textPaint);
+                textPaint.setFakeBoldText(false);
                 continue;
             }
             String label = k.label;
@@ -1170,6 +1321,8 @@ public final class KeyboardView extends View {
         boolean hasDynamic = dynamicSkin.isActive();
         int surfaceColor = hasDynamic ? 0xFF151E30 : theme.surface();
         int textColor = hasDynamic ? 0xFFF2F6FC : theme.text();
+        int accentFg = hasDynamic ? theme.accentOnDark() : theme.accent;
+        int mutedFg = hasDynamic ? 0xFFAAB8CC : theme.muted();
         List<String> items = sideItems();
         keyPaint.setColor(surfaceColor);
         if (hasDynamic) keyPaint.setAlpha(182);
@@ -1203,7 +1356,7 @@ public final class KeyboardView extends View {
             boolean selected = page == PAGE_SYMBOLS ? i == symbolCategory
                     : sideShowingReadings() && reading.equals(selectedSide);
             if (selected || i == pressedSide) {
-                keyPaint.setColor(KeyboardTheme.blend(surfaceColor, theme.accent, .28f));
+                keyPaint.setColor(KeyboardTheme.blend(surfaceColor, accentFg, .28f));
                 canvas.drawRoundRect(r, 5 * density, 5 * density, keyPaint);
             }
             float labelSize = (page == PAGE_NUMBERS || sideShowingSymbols() ? 21 : 16) * density;
@@ -1211,14 +1364,14 @@ public final class KeyboardView extends View {
             float measured = chipPaint.measureText(reading);
             if (measured > sideRect.width() - 6 * density)
                 chipPaint.setTextSize(labelSize * (sideRect.width() - 6 * density) / measured);
-            chipPaint.setColor(selected ? theme.accent : textColor);
+            chipPaint.setColor(selected ? accentFg : textColor);
             canvas.drawText(reading, r.centerX(),
                     r.centerY() - (chipPaint.descent() + chipPaint.ascent()) / 2, chipPaint);
         }
         if (sideMaxScroll > 0) {
             float thumb = Math.max(18 * density, sideRect.height() * 4f / items.size());
             float y = sideRect.top + (sideRect.height() - thumb) * sideScroll / sideMaxScroll;
-            keyPaint.setColor(theme.muted());
+            keyPaint.setColor(mutedFg);
             canvas.drawRoundRect(new RectF(sideRect.right - 2.5f * density, y + 2 * density,
                     sideRect.right - 0.5f * density, y + thumb - 2 * density), density, density, keyPaint);
         }
@@ -1256,14 +1409,40 @@ public final class KeyboardView extends View {
                 && !clearRect.isEmpty() && clearRect.contains(x, y);
     }
 
+    /** Smooth single-breath intensity in [0, 1] for elapsed ms; 0 once duration finishes. */
+    static float computeHintPulseAlpha(long elapsedMs) {
+        if (elapsedMs < 0L || elapsedMs >= HINT_PULSE_DURATION_MS) return 0f;
+        // Start slightly above zero on Frame 0 so the glow begins immediately on tap,
+        // rise smoothly to 1.0 around 450 ms, then fade gently back to 0.0 by 1100 ms.
+        float t = elapsedMs / (float) HINT_PULSE_DURATION_MS;
+        double s = Math.sin(Math.PI * (0.06 + 0.94 * t));
+        return (float) Math.pow(Math.max(0.0, s), 1.35);
+    }
+
     /** Five fixed rows; words wrap, and pages retain original candidate indices. */
     private void drawExpanded(Canvas canvas) {
+        boolean hasDynamic = dynamicSkin.isActive();
+        int fgText = hasDynamic ? 0xFFF2F6FC : theme.text();
+        int mutedFg = hasDynamic ? 0xFFAAB8CC : theme.muted();
+        int accentFg = hasDynamic ? theme.accentOnDark() : theme.accent;
         for (int i = 0; i < candidates.size(); i++) candidateRects.add(new RectF());
         float footer = 40 * density;
         float height = (footerTop() - keyTop() - footer) / 5;
         float x = 4 * density;
         int row = 0;
         textPaint.setTextSize(19 * density);
+        boolean pulseActive = false;
+        float pulseAlpha = 0f;
+        if (hintPulseStartMs > 0L) {
+            long elapsed = android.os.SystemClock.uptimeMillis() - hintPulseStartMs;
+            if (elapsed >= HINT_PULSE_DURATION_MS || !frequentHintEnabled || predictionMode) {
+                hintPulseStartMs = 0L;
+            } else {
+                pulseActive = true;
+                pulseAlpha = computeHintPulseAlpha(Math.max(0L, elapsed));
+            }
+        }
+        boolean pulseMatchedOnPage = false;
         pageEnd = pageStart;
         for (int i = pageStart; i < candidates.size(); i++) {
             String word = candidateLabel(i);
@@ -1277,9 +1456,35 @@ public final class KeyboardView extends View {
             RectF r = candidateRects.get(i);
             r.set(x, keyTop() + row * height + 2 * density, x + width,
                     keyTop() + (row + 1) * height - 2 * density);
-            keyPaint.setColor(theme.surface());
+            keyPaint.setColor(hasDynamic ? 0xCC151E30 : theme.surface());
             canvas.drawRoundRect(r, 5 * density, 5 * density, keyPaint);
-            textPaint.setColor(i == 0 ? theme.accent : theme.text());
+            if (hasDynamic) {
+                keyPaint.setStyle(Paint.Style.STROKE);
+                keyPaint.setStrokeWidth(density);
+                keyPaint.setColor(0x2AFFFFFF);
+                canvas.drawRoundRect(r, 5 * density, 5 * density, keyPaint);
+                keyPaint.setStyle(Paint.Style.FILL);
+            }
+            boolean isPulsedCell = pulseActive && frequentCandidates.contains(candidates.get(i));
+            if (isPulsedCell) {
+                // Record page match independent of Frame-0 alpha so animation never self-cancels.
+                pulseMatchedOnPage = true;
+                if (pulseAlpha > 0.005f) {
+                    int rgb = accentFg & 0x00FFFFFF;
+                    hintPulsePaint.setStyle(Paint.Style.FILL);
+                    hintPulsePaint.setColor((Math.round(pulseAlpha * (hasDynamic ? 140f : 115f)) << 24) | rgb);
+                    canvas.drawRoundRect(r, 5 * density, 5 * density, hintPulsePaint);
+                    hintPulsePaint.setStyle(Paint.Style.STROKE);
+                    hintPulsePaint.setStrokeWidth(3.4f * density);
+                    hintPulsePaint.setColor((Math.round(pulseAlpha * 95f) << 24) | rgb);
+                    canvas.drawRoundRect(r, 5 * density, 5 * density, hintPulsePaint);
+                    hintPulsePaint.setStrokeWidth(2.0f * density);
+                    hintPulsePaint.setColor((Math.round(pulseAlpha * 255f) << 24) | rgb);
+                    canvas.drawRoundRect(r, 5 * density, 5 * density, hintPulsePaint);
+                    hintPulsePaint.setStyle(Paint.Style.FILL);
+                }
+            }
+            textPaint.setColor((i == 0 || (isPulsedCell && pulseAlpha > 0.35f)) ? accentFg : fgText);
             // Very long phrases are clipped to their own cell, never neighbours.
             canvas.save();
             canvas.clipRect(r);
@@ -1295,15 +1500,22 @@ public final class KeyboardView extends View {
         previousRect.set(0, footerTop() - footer, getWidth() / 2f, footerTop());
         nextRect.set(getWidth() / 2f, footerTop() - footer, getWidth(), footerTop());
         textPaint.setTextSize(15 * density);
-        textPaint.setColor(pageHistory.isEmpty() ? theme.muted() : theme.text());
+        textPaint.setColor(pageHistory.isEmpty() ? mutedFg : fgText);
         canvas.drawText("‹ 上一页", previousRect.centerX(), previousRect.centerY() + 5 * density, textPaint);
-        textPaint.setColor(pageEnd == candidates.size() ? theme.muted() : theme.text());
+        textPaint.setColor(pageEnd == candidates.size() ? mutedFg : fgText);
         canvas.drawText("下一页 ›", nextRect.centerX(), nextRect.centerY() + 5 * density, textPaint);
         textPaint.setTextSize(20 * density);
+        if (hintPulseStartMs > 0L) {
+            if (pulseMatchedOnPage) postInvalidateOnAnimation();
+            else hintPulseStartMs = 0L;
+        }
     }
 
     private int panelAt(float x, float y) {
         if (hideRect.contains(x, y)) return -11;
+        if (clearPredRect.contains(x, y)) return -14;
+        if (quickClipDismissRect.contains(x, y)) return -13;
+        if (quickClipPasteRect.contains(x, y)) return -12;
         if (emojiRect.contains(x, y)) return -10;
         if (clipboardRect.contains(x, y)) return -7;
         if (keyboardRect.contains(x, y)) return -8;
@@ -1346,14 +1558,39 @@ public final class KeyboardView extends View {
             }
             else if (action == -10 && listener != null) listener.onEmoji();
             else if (action == -11 && listener != null) listener.onHideKeyboard();
-            else if (action == -3 && !candidates.isEmpty()) expanded = !expanded;
+            else if (action == -12 && listener != null) listener.onQuickClipPaste();
+            else if (action == -13 && listener != null) listener.onQuickClipDismiss();
+            else if (action == -14 && listener != null) {
+                expanded = false;
+                hintPulseStartMs = 0L;
+                listener.onClearPredictions();
+            }
+            else if (action == -3 && !candidates.isEmpty()) {
+                expanded = !expanded;
+                if (!expanded) {
+                    maxExpandedPageDepth = 0;
+                    hintPulseStartMs = 0L;
+                }
+            }
             else if (action == -3 && listener != null) listener.onEditing();
             else if (action == -4 && !pageHistory.isEmpty()) {
                 pageStart = pageHistory.remove(pageHistory.size() - 1);
+                if (frequentHintEnabled && !predictionMode && !frequentCandidates.isEmpty()
+                        && pageHistory.size() < maxExpandedPageDepth) {
+                    hintPulseStartMs = android.os.SystemClock.uptimeMillis();
+                } else {
+                    hintPulseStartMs = 0L;
+                }
             } else if (action == -5 && pageEnd < candidates.size()) {
-                pageHistory.add(pageStart); pageStart = pageEnd;
+                pageHistory.add(pageStart);
+                pageStart = pageEnd;
+                maxExpandedPageDepth = Math.max(maxExpandedPageDepth, pageHistory.size());
+                hintPulseStartMs = 0L;
             } else if (action >= 0 && listener != null) {
-                expanded = false; listener.onCandidate(action);
+                expanded = false;
+                maxExpandedPageDepth = 0;
+                hintPulseStartMs = 0L;
+                listener.onCandidate(action);
             }
             invalidate();
         }
@@ -1449,27 +1686,42 @@ public final class KeyboardView extends View {
 
     private void drawCompositionEditor(Canvas canvas) {
         segmentRect.setEmpty();
-        if (!hasEditStrip() || idle()) return;
+        if (!hasEditStrip() || editText.isEmpty()) return;
+        boolean hasDynamic = dynamicSkin.isActive();
+        int normalColor = hasDynamic ? 0xFFF2F6FC : theme.text();
+        int accentFg = hasDynamic ? theme.accentOnDark() : theme.accent;
         float top = editTop(), bottom = top + stripHeight;
-        canvas.drawRoundRect(new RectF(4 * density, top, getWidth() - 4 * density, bottom + 5 * density),
-                7 * density, 7 * density, barPaint);
+        RectF pill = new RectF(4 * density, top, getWidth() - 4 * density, bottom + 5 * density);
+        if (hasDynamic) {
+            // Dark dynamic skin + light appearance previously drew white text on light theme.background.
+            // Use a matching dark translucent pill so pinyin text and accent controls always have high contrast.
+            barPaint.setColor(0xEB0E1524);
+            canvas.drawRoundRect(pill, 7 * density, 7 * density, barPaint);
+            barPaint.setStyle(Paint.Style.STROKE);
+            barPaint.setStrokeWidth(density);
+            barPaint.setColor(0x2EFFFFFF);
+            canvas.drawRoundRect(pill, 7 * density, 7 * density, barPaint);
+            barPaint.setStyle(Paint.Style.FILL);
+            barPaint.setColor(theme.background);
+        } else {
+            canvas.drawRoundRect(pill, 7 * density, 7 * density, barPaint);
+        }
         editPaint.setTextAlign(Paint.Align.CENTER);
         editPaint.setTypeface(android.graphics.Typeface.MONOSPACE);
         editPaint.setTextSize(18 * density);
-        editPaint.setColor(theme.text());
+        editPaint.setColor(normalColor);
         if (editText.isEmpty()) return;
         segmentRect.set(editRight(), top, getWidth(), bottom);
         editPaint.setTypeface(android.graphics.Typeface.DEFAULT);
         editPaint.setTextSize(14 * density);
-        editPaint.setColor(theme.accent);
+        editPaint.setColor(accentFg);
         canvas.drawText(selectedSide == null && focusedSyllable < 0 && !sequentialReading ? "分词" : "整词", segmentRect.centerX(),
                 top + stripHeight / 2 - (editPaint.ascent() + editPaint.descent()) / 2, editPaint);
-        editPaint.setColor(theme.text());
+        editPaint.setColor(normalColor);
         canvas.save();
         canvas.clipRect(0, top, editRight(), bottom);
-        int normalColor = dynamicSkin.isActive() ? 0xFFF2F6FC : theme.text();
         int partialColor = (normalColor & 0x00FFFFFF) | 0x9E000000;
-        int warnColor = (theme.night || dynamicSkin.isActive()) ? 0xFFF59E0B : 0xFFD97706;
+        int warnColor = (theme.night || hasDynamic) ? 0xFFF59E0B : 0xFFD97706;
         float start = 16 * density - editScroll;
         for (int i = 0; i < editCells.size(); i++) {
             byte st = i < editCellStates.length ? editCellStates[i] : Syllables.CELL_NORMAL;
@@ -1495,7 +1747,7 @@ public final class KeyboardView extends View {
             start += width;
         }
         int offset = 0;
-        editPaint.setColor(theme.accent);
+        editPaint.setColor(accentFg);
         for (int i = 0; i < Math.min(confirmedCount, syllables.size()); i++) {
             int end = Math.min(editCells.size(), offset + syllables.get(i).length());
             canvas.drawRect(editBoundary(offset) - editScroll + density, bottom - 3 * density,
@@ -1503,7 +1755,7 @@ public final class KeyboardView extends View {
                     bottom - 2 * density, editPaint);
             offset = end;
         }
-        editPaint.setColor(theme.accent);
+        editPaint.setColor(accentFg);
         float caret = editBoundary(editCursor) - editScroll;
         canvas.drawRect(caret - density, top + 4 * density, caret + density,
                 bottom - 4 * density, editPaint);
@@ -1742,6 +1994,7 @@ public final class KeyboardView extends View {
         handler.removeCallbacks(clockTick);
         handler.removeCallbacks(skinTick);
         dynamicSkin.release();
+        hintPulseStartMs = 0L;
         resetClockTaps();
         resetVaultTaps();
         footerPressed = -1;
@@ -1916,6 +2169,9 @@ public final class KeyboardView extends View {
                 break;
             case KEY_EDIT:
                 listener.onEditing();
+                break;
+            case KEY_PASTE_HUB:
+                listener.onPasteHub();
                 break;
             case KEY_SEGMENT:
                 listener.onSegment();

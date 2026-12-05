@@ -2,6 +2,7 @@ package com.minime.ime;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -11,16 +12,17 @@ import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import java.io.InputStream;
 import java.util.Random;
 
 /**
  * High-efficiency procedural dynamic keyboard skin renderer.
  *
  * Architecture:
- *   1. Offscreen cached backdrop bitmap (gradients + static silhouettes like the glowing
- *      Christmas tree) rebuilt ONLY when skin ID or keyboard bounds change.
- *   2. Pre-baked soft radial glow & sakura-petal sprites (avoiding expensive per-frame
- *      BlurMaskFilter / Shader allocations).
+ *   1. Offscreen cached backdrop bitmap (gradients + high-res curated Christmas tree
+ *      artworks) rebuilt ONLY when skin ID or keyboard bounds change.
+ *   2. Pre-baked soft radial glow, 4-point starburst glint, and sakura-petal sprites
+ *      (avoiding expensive per-frame BlurMaskFilter / Shader allocations).
  *   3. Zero-GC flat primitive particle pools updated at ~30 fps, paused automatically
  *      whenever the keyboard is hidden, covered by an overlay panel, or detached.
  */
@@ -29,22 +31,36 @@ final class DynamicSkinRenderer {
     static final String PREF_KEY = "dynamic_skin";
     static final String SKIN_NONE = "none";
     static final String SKIN_METEOR = "meteor";
-    static final String SKIN_CHRISTMAS = "christmas";
+    static final String SKIN_CHRISTMAS_GOLD = "christmas_gold";
+    static final String SKIN_CHRISTMAS_CLASSIC = "christmas_classic";
+    static final String SKIN_CHRISTMAS_PINK = "christmas_pink";
     static final String SKIN_SPARKS = "sparks";
     static final String SKIN_SAKURA = "sakura";
     static final String SKIN_FIREWORKS = "fireworks";
+    private static final String LEGACY_SKIN_CHRISTMAS = "christmas";
 
     static final String[] SKIN_IDS = {
-            SKIN_NONE, SKIN_METEOR, SKIN_CHRISTMAS, SKIN_SPARKS, SKIN_SAKURA, SKIN_FIREWORKS
+            SKIN_NONE, SKIN_METEOR,
+            SKIN_CHRISTMAS_GOLD, SKIN_CHRISTMAS_CLASSIC, SKIN_CHRISTMAS_PINK,
+            SKIN_SPARKS, SKIN_SAKURA, SKIN_FIREWORKS
     };
     static final String[] SKIN_LABELS = {
-            "关闭动态皮肤", "✦ 流星夜空", "🎄 发光圣诞树", "✨ 火树银花", "🌸 樱花飘落", "🎆 新年烟花"
+            "关闭动态皮肤", "✦ 流星夜空",
+            "🎄 圣诞树（金色）", "🎄 圣诞树（原色）", "🎄 圣诞树（粉色）",
+            "✨ 火树银花", "🌸 樱花飘落", "🎆 新年烟花"
     };
 
     static String currentId(Context c) {
         String id = c.getSharedPreferences("minime", 0).getString(PREF_KEY, SKIN_NONE);
+        if (LEGACY_SKIN_CHRISTMAS.equals(id)) return SKIN_CHRISTMAS_CLASSIC;
         for (String known : SKIN_IDS) if (known.equals(id)) return id;
         return SKIN_NONE;
+    }
+
+    static boolean isChristmasSkin(String id) {
+        return SKIN_CHRISTMAS_GOLD.equals(id)
+                || SKIN_CHRISTMAS_CLASSIC.equals(id)
+                || SKIN_CHRISTMAS_PINK.equals(id);
     }
 
     static void saveId(Context c, String id) {
@@ -55,6 +71,7 @@ final class DynamicSkinRenderer {
         return id != null && !SKIN_NONE.equals(id);
     }
 
+    private final Context appContext;
     private final float density;
     private final Random rng = new Random();
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -64,6 +81,7 @@ final class DynamicSkinRenderer {
 
     private String skinId = SKIN_NONE;
     private int width, height;
+    private float artLeft, artTop, artW, artH;
     private long lastTickMs;
 
     // Cached offscreen backdrop & pre-baked sprites
@@ -99,7 +117,8 @@ final class DynamicSkinRenderer {
     private final int[] sSprite = new int[MAX_S];
     private float elapsedSec;
 
-    DynamicSkinRenderer(float density) {
+    DynamicSkinRenderer(Context context, float density) {
+        this.appContext = context == null ? null : context.getApplicationContext();
         this.density = Math.max(1f, density);
         linePaint.setStrokeCap(Paint.Cap.ROUND);
     }
@@ -170,7 +189,7 @@ final class DynamicSkinRenderer {
 
         if (SKIN_METEOR.equals(skinId)) {
             stepAndDrawMeteor(canvas, dt, effectGain);
-        } else if (SKIN_CHRISTMAS.equals(skinId)) {
+        } else if (isChristmasSkin(skinId)) {
             stepAndDrawChristmas(canvas, dt, effectGain);
         } else if (SKIN_SPARKS.equals(skinId)) {
             stepAndDrawSparks(canvas, dt, effectGain);
@@ -205,19 +224,30 @@ final class DynamicSkinRenderer {
                     makeGlowSprite(36, 0xFFFFFFFF, 0xCC9BE4FF, 0x004A8BFF),
                     makeGlowSprite(24, 0xFFFFF8DC, 0x99FFE094, 0x00FFD066)
             };
-        } else if (SKIN_CHRISTMAS.equals(skinId)) {
-            bp.setShader(new LinearGradient(0, 0, 0, height,
-                    new int[]{0xFF061321, 0xFF0C2236, 0xFF123042},
-                    new float[]{0f, 0.6f, 1f}, Shader.TileMode.CLAMP));
-            bc.drawRect(0, 0, width, height, bp);
-            drawCachedChristmasTree(bc);
-            sprites = new Bitmap[]{
-                    makeGlowSprite(28, 0xFFFFF4C2, 0xDDFFD25A, 0x00FFA800), // warm gold
-                    makeGlowSprite(28, 0xFFFFD6DD, 0xDDFF4D6D, 0x00D90429), // festive red
-                    makeGlowSprite(28, 0xFFD9F7FF, 0xDD5CE1FF, 0x000096C7), // ice blue
-                    makeGlowSprite(28, 0xFFD8FFE3, 0xDD5EF29A, 0x001B9956), // emerald
-                    makeGlowSprite(20, 0xFFFFFFFF, 0xBBE8F6FF, 0x00FFFFFF)  // snow
-            };
+        } else if (isChristmasSkin(skinId)) {
+            drawChristmasArtBackdrop(bc);
+            if (SKIN_CHRISTMAS_GOLD.equals(skinId)) {
+                sprites = new Bitmap[]{
+                        makeGlowSprite(44, 0xFFFFFBE6, 0xCCFFD97A, 0x00FFB300),     // topper aura
+                        makeStarburstSprite(36, 0xFFFFFFFF, 0xEEFFE49A, 0x00FFB820), // diamond gold glint
+                        makeStarburstSprite(28, 0xFFFFF8E1, 0xDDFFD266, 0x00FF9E00), // warm gold sparkle
+                        makeGlowSprite(22, 0xFFFFFCEB, 0xBBFFE082, 0x00FFA000)       // stardust dot
+                };
+            } else if (SKIN_CHRISTMAS_PINK.equals(skinId)) {
+                sprites = new Bitmap[]{
+                        makeGlowSprite(44, 0xFFFFF0F6, 0xCCFF9EC4, 0x00FF5C9E),     // rose heart aura
+                        makeStarburstSprite(36, 0xFFFFFFFF, 0xEEFFC4DC, 0x00FF7EB6), // diamond rose glint
+                        makeStarburstSprite(28, 0xFFFFF0F5, 0xDDFFA6C9, 0x00FF6BA8), // blush sparkle
+                        makeGlowSprite(22, 0xFFFFF5F9, 0xBBFFB8D6, 0x00FF80B5)       // rose stardust dot
+                };
+            } else {
+                sprites = new Bitmap[]{
+                        makeGlowSprite(44, 0xFFFFF9DC, 0xCCFFD666, 0x00FFAA00),     // star aura
+                        makeStarburstSprite(36, 0xFFFFFFFF, 0xEEFFE28A, 0x00FFB000), // warm gold glint
+                        makeStarburstSprite(28, 0xFFFFE6EA, 0xCCFF667C, 0x00D90429), // ruby glint
+                        makeGlowSprite(22, 0xFFE8FFF4, 0xBB8FF5C8, 0x001B9956)       // emerald/gold dust
+                };
+            }
         } else if (SKIN_SPARKS.equals(skinId)) {
             bp.setShader(new LinearGradient(0, 0, 0, height,
                     new int[]{0xFF0A070C, 0xFF170F14, 0xFF281710},
@@ -260,347 +290,65 @@ final class DynamicSkinRenderer {
         }
     }
 
-    private void drawCachedChristmasTree(Canvas c) {
-        float cx = width * 0.50f;
-        float topY = height * 0.11f;
-        float groundY = height * 0.90f;
-        float treeH = groundY - topY;
-        float maxW = Math.min(width * 0.34f, treeH * 0.66f);
+    private void drawChristmasArtBackdrop(Canvas c) {
+        c.drawColor(0xFF020306);
+        artLeft = 0f;
+        artTop = 0f;
+        artW = width;
+        artH = height;
+        if (appContext == null) return;
+        String asset = SKIN_CHRISTMAS_GOLD.equals(skinId) ? "skins/christmas_gold.jpg"
+                : SKIN_CHRISTMAS_PINK.equals(skinId) ? "skins/christmas_pink.jpg"
+                : "skins/christmas_classic.jpg";
+        Bitmap art = null;
+        try (InputStream in = appContext.getAssets().open(asset)) {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            art = BitmapFactory.decodeStream(in, null, opts);
+        } catch (Exception ignored) {
+        }
+        if (art == null) return;
+        try {
+            int bw = art.getWidth(), bh = art.getHeight();
+            if (bw <= 0 || bh <= 0) return;
+            // FIT_CENTER preserves the entire star/heart topper, tree, Santa hat, gifts,
+            // and floor ring on every portrait/landscape ratio; seamless pitch-black edges
+            // blend invisibly into the #020306 canvas.
+            float scale = Math.min(width / (float) bw, height / (float) bh);
+            artW = bw * scale;
+            artH = bh * scale;
+            artLeft = (width - artW) * 0.5f;
+            artTop = (height - artH) * 0.5f;
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            c.drawBitmap(art, null, new RectF(artLeft, artTop, artLeft + artW, artTop + artH), p);
+        } finally {
+            art.recycle();
+        }
+    }
 
+    private static Bitmap makeStarburstSprite(int size, int core, int mid, int outer) {
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        // 1. Soft snowy hill & moonlight ground at bottom
-        Path snowHill = new Path();
-        snowHill.moveTo(0f, groundY + treeH * 0.04f);
-        snowHill.quadTo(cx * 0.45f, groundY - treeH * 0.035f, cx, groundY - treeH * 0.015f);
-        snowHill.quadTo(width * 0.78f, groundY + treeH * 0.01f, width, groundY - treeH * 0.025f);
-        snowHill.lineTo(width, height);
-        snowHill.lineTo(0f, height);
-        snowHill.close();
-        p.setShader(new LinearGradient(0f, groundY - treeH * 0.04f, 0f, height,
-                0x36DCEEFF, 0x1A6B95B8, Shader.TileMode.CLAMP));
-        c.drawPath(snowHill, p);
+        float r = size * 0.5f;
+        p.setShader(new RadialGradient(r, r, r * 0.72f,
+                new int[]{core, mid, outer}, new float[]{0f, 0.32f, 1f}, Shader.TileMode.CLAMP));
+        c.drawCircle(r, r, r * 0.72f, p);
         p.setShader(null);
-
-        // 2. Warm atmospheric glow behind the tree
-        p.setShader(new RadialGradient(cx, topY + treeH * 0.50f, maxW * 1.45f,
-                0x34FFE090, 0x00000000, Shader.TileMode.CLAMP));
-        c.drawCircle(cx, topY + treeH * 0.50f, maxW * 1.45f, p);
-        p.setShader(null);
-
-        // 3. Soft contact shadow under tree, gifts, and Santa hat
-        p.setColor(0x55040E18);
-        c.drawOval(new RectF(cx - maxW * 0.88f, groundY - treeH * 0.03f,
-                cx + maxW * 0.88f, groundY + treeH * 0.06f), p);
-
-        // 4. Natural tapered wooden bark trunk
-        float trunkTopY = groundY - treeH * 0.17f;
-        float trunkBotY = groundY + treeH * 0.02f;
-        Path trunk = new Path();
-        trunk.moveTo(cx - maxW * 0.075f, trunkTopY);
-        trunk.lineTo(cx + maxW * 0.075f, trunkTopY);
-        trunk.lineTo(cx + maxW * 0.115f, trunkBotY);
-        trunk.quadTo(cx, trunkBotY + treeH * 0.025f, cx - maxW * 0.115f, trunkBotY);
-        trunk.close();
-        p.setShader(new LinearGradient(cx - maxW * 0.11f, trunkTopY, cx + maxW * 0.11f, trunkTopY,
-                new int[]{0xFF331B0E, 0xFF6B3E22, 0xFF3D2212},
-                new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP));
-        c.drawPath(trunk, p);
-        p.setShader(null);
-
-        // 5. Realistic evergreen pine tree: 6 lush organic tiered boughs (bottom -> top)
-        //    with irregular drooping branch clusters, multi-tone pine needles & frosted snow tips
-        int tiers = 6;
-        for (int tier = tiers - 1; tier >= 0; tier--) {
-            float frac = tier / (float) (tiers - 1); // 0 = crown, 1 = bottom bough
-            float tierTopY = topY + treeH * (0.03f + frac * 0.58f);
-            float tierBotY = topY + treeH * (0.24f + frac * 0.64f);
-            float halfW = maxW * (0.20f + frac * 0.78f);
-            int lobes = 5 + tier; // denser hanging branch clusters on lower tiers
-            drawOrganicPineTier(c, p, cx, tierTopY, tierBotY, halfW, lobes, tier);
-        }
-
-        // 6. Delicate draped micro fairy-light garland wires (5 gentle catenary swags)
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(0.95f * density);
-        p.setColor(0x52FFE29A);
-        for (int g = 0; g < 5; g++) {
-            float[] arc = christmasGarlandArc(cx, topY, treeH, maxW, g);
-            Path wire = new Path();
-            wire.moveTo(arc[0], arc[1]);
-            wire.quadTo(arc[2], arc[3], arc[4], arc[5]);
-            c.drawPath(wire, p);
-        }
-        p.setStyle(Paint.Style.FILL);
-
-        // 7. Glossy miniature ornaments tucked into the pine boughs
-        float[][] ornaments = {
-                {-0.18f, 0.27f, 0}, {0.16f, 0.31f, 1},
-                {-0.30f, 0.42f, 1}, {0.04f, 0.45f, 0}, {0.32f, 0.44f, 2},
-                {-0.46f, 0.58f, 2}, {-0.14f, 0.61f, 0}, {0.22f, 0.59f, 1}, {0.48f, 0.62f, 0},
-                {-0.56f, 0.76f, 1}, {-0.22f, 0.78f, 2}, {0.14f, 0.77f, 0}, {0.52f, 0.75f, 1}
-        };
-        int[] ornMain = {0xFFD92638, 0xFFE6B54A, 0xFFB8DAF5};
-        int[] ornDark = {0xFF7D0E1B, 0xFF8C6214, 0xFF567D9E};
-        float ornR = Math.max(2.6f * density, maxW * 0.042f);
-        for (float[] o : ornaments) {
-            float ox = cx + o[0] * maxW;
-            float oy = topY + o[1] * treeH;
-            int colIdx = (int) o[2];
-            p.setShader(new RadialGradient(ox - ornR * 0.32f, oy - ornR * 0.32f, ornR * 1.35f,
-                    ornMain[colIdx], ornDark[colIdx], Shader.TileMode.CLAMP));
-            c.drawCircle(ox, oy, ornR, p);
-            p.setShader(null);
-            // Tiny crisp specular highlight
-            p.setColor(0xB8FFFFFF);
-            c.drawCircle(ox - ornR * 0.32f, oy - ornR * 0.34f, ornR * 0.28f, p);
-        }
-
-        // 8. Wrapped gift boxes stacked beside the left base of the tree
-        float giftScale = Math.min(maxW, width * 0.28f);
-        drawGiftBox(c, p, cx - maxW * 0.98f, groundY + treeH * 0.01f,
-                giftScale * 0.36f, giftScale * 0.30f, 0xFFC8283B, 0xFF8A1624, 0xFFF2C96B);
-        drawGiftBox(c, p, cx - maxW * 0.56f, groundY + treeH * 0.03f,
-                giftScale * 0.28f, giftScale * 0.22f, 0xFF225C9C, 0xFF153B66, 0xFFE6F1FC);
-        drawGiftBox(c, p, cx - maxW * 0.76f, groundY + treeH * 0.045f,
-                giftScale * 0.22f, giftScale * 0.18f, 0xFF1D7A52, 0xFF104C32, 0xFFE84855);
-
-        // 9. Plush red-and-white Santa hat resting beside the right base of the tree
-        drawSantaHat(c, p, cx + maxW * 0.74f, groundY + treeH * 0.025f, giftScale * 0.42f);
-
-        // 10. 3D-shaded 5-pointed golden star topper
-        float starR = Math.max(7.5f * density, maxW * 0.125f);
-        p.setShader(new RadialGradient(cx, topY, starR * 2.5f,
-                0xCCFFF2B0, 0x00FFD040, Shader.TileMode.CLAMP));
-        c.drawCircle(cx, topY, starR * 2.5f, p);
-        p.setShader(null);
-        drawFivePointStar(c, p, cx, topY, starR, starR * 0.44f, 0xFFFFD452);
-        drawFivePointStar(c, p, cx, topY, starR * 0.62f, starR * 0.28f, 0xFFFFF8D6);
-    }
-
-    /** Returns {x0, y0, ctrlX, ctrlY, x1, y1} for draped Christmas tree fairy-light garland g (0..4). */
-    private static float[] christmasGarlandArc(float cx, float topY, float treeH, float maxW, int g) {
-        float yL = topY + treeH * (0.20f + g * 0.145f);
-        float yR = topY + treeH * (0.23f + g * 0.145f);
-        float wL = maxW * (0.16f + g * 0.145f);
-        float wR = maxW * (0.18f + g * 0.148f);
-        float sag = treeH * (0.048f + g * 0.009f);
-        float x0 = (g % 2 == 0) ? (cx - wL) : (cx - wR * 0.96f);
-        float x1 = (g % 2 == 0) ? (cx + wR) : (cx + wL * 1.04f);
-        float ctrlX = cx + ((g % 2 == 0) ? maxW * 0.04f : -maxW * 0.04f);
-        float ctrlY = Math.max(yL, yR) + sag;
-        return new float[]{x0, yL, ctrlX, ctrlY, x1, yR};
-    }
-
-    /** Draws one organic, feathery evergreen pine bough tier with shadow, needle tufts & snow dusting. */
-    private void drawOrganicPineTier(Canvas c, Paint p, float cx, float yTop, float yBot,
-                                     float halfW, int lobes, int tier) {
-        float h = yBot - yTop;
-        // A. Deep shadow silhouette with organic curved drooping sides & scalloped branch tips
-        Path shadow = buildScallopedBoughPath(cx, yTop, yBot + h * 0.06f, halfW * 1.03f, lobes, tier * 17);
-        p.setColor(0xFF071E16);
-        c.drawPath(shadow, p);
-
-        // B. Main lush spruce body with rich vertical-diagonal depth shading
-        Path body = buildScallopedBoughPath(cx, yTop, yBot, halfW, lobes, tier * 17);
-        p.setShader(new LinearGradient(cx - halfW * 0.2f, yTop, cx + halfW * 0.25f, yBot,
-                new int[]{0xFF1F6947, 0xFF124631, 0xFF0A2A1F},
-                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
-        c.drawPath(body, p);
-        p.setShader(null);
-
-        // C. Feathered individual pine-needle fronds radiating outward for realistic texture
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeCap(Paint.Cap.ROUND);
-        int sprigs = lobes * 3;
-        for (int i = 0; i <= sprigs; i++) {
-            float u = i / (float) sprigs; // 0..1 left to right
-            float nx = (u - 0.5f) * 2f;   // -1..1
-            float bx = cx + nx * halfW * 0.88f;
-            float arch = (float) Math.cos(nx * 1.35f);
-            float by = yTop + h * (0.28f + 0.58f * (1f - 0.25f * arch));
-            float len = Math.max(4f * density, h * (0.22f + 0.10f * (1f - Math.abs(nx))));
-            float dx = nx * len * 0.72f;
-            float dy = len * 0.65f;
-            p.setStrokeWidth(Math.max(1.2f * density, halfW * 0.022f));
-            p.setColor((i % 2 == 0) ? 0x80257B50 : 0x60144C34);
-            c.drawLine(bx - dx * 0.35f, by - dy * 0.45f, bx + dx * 0.55f, by + dy * 0.55f, p);
-        }
-        p.setStyle(Paint.Style.FILL);
-
-        // D. Upper sunlit pine highlights & delicate frosted snow puffs on outer branch ledges
-        for (int i = 0; i < lobes; i++) {
-            float u = (i + 0.5f) / (float) lobes;
-            float nx = (u - 0.5f) * 2f;
-            float px = cx + nx * halfW * 0.82f;
-            float droop = (1f - nx * nx) * h * 0.14f;
-            float py = yBot - h * 0.16f + droop;
-            float rx = halfW / (lobes * 1.15f);
-            float ry = h * 0.12f;
-            // Warm emerald bough volume
-            p.setColor(0x482D8C5B);
-            c.drawOval(new RectF(px - rx, py - ry * 1.4f, px + rx, py + ry * 0.6f), p);
-            // Soft frosted snow dusting on outer tips
-            if (Math.abs(nx) > 0.35f || i % 2 == 0) {
-                p.setColor(0x4ADFF1FF);
-                c.drawOval(new RectF(px - rx * 0.72f, py - ry * 0.95f,
-                        px + rx * 0.72f, py - ry * 0.05f), p);
-            }
-        }
-    }
-
-    private Path buildScallopedBoughPath(float cx, float yTop, float yBot,
-                                         float halfW, int lobes, int seed) {
-        Path path = new Path();
-        float h = yBot - yTop;
-        path.moveTo(cx, yTop);
-        // Right organic concave drooping slope (not a stiff straight triangle edge)
-        path.quadTo(cx + halfW * 0.36f, yTop + h * 0.54f, cx + halfW, yBot - h * 0.12f);
-        // Bottom scalloped hanging branch lobes from right to left
-        for (int i = lobes - 1; i >= 0; i--) {
-            float u1 = (i + 1) / (float) lobes;
-            float u0 = i / (float) lobes;
-            float um = (u0 + u1) * 0.5f;
-            float xLeft = cx + (u0 * 2f - 1f) * halfW;
-            float xMid = cx + (um * 2f - 1f) * halfW;
-            float archMid = (1f - (um * 2f - 1f) * (um * 2f - 1f)) * h * 0.16f;
-            float archLeft = (1f - (u0 * 2f - 1f) * (u0 * 2f - 1f)) * h * 0.16f;
-            float jitter = (((i * 31 + seed) % 5) - 2) * h * 0.018f;
-            float tipY = yBot + archMid + h * 0.09f + jitter;
-            float notchY = yBot - h * 0.07f + archLeft;
-            path.quadTo(xMid, tipY, xLeft, i == 0 ? (yBot - h * 0.12f) : notchY);
-        }
-        // Left organic concave drooping slope back to crown
-        path.quadTo(cx - halfW * 0.36f, yTop + h * 0.54f, cx, yTop);
-        path.close();
-        return path;
-    }
-
-    private void drawGiftBox(Canvas c, Paint p, float centerX, float bottomY,
-                             float boxW, float boxH, int frontColor, int darkColor, int ribbonColor) {
-        float left = centerX - boxW * 0.5f;
-        float right = centerX + boxW * 0.5f;
-        float top = bottomY - boxH;
-        float r = 2.2f * density;
-
-        // Ground shadow
-        p.setColor(0x4A030B14);
-        c.drawOval(new RectF(left - 2 * density, bottomY - 2 * density,
-                right + 3 * density, bottomY + 3.5f * density), p);
-
-        // Box body with subtle 3D horizontal shading
-        p.setShader(new LinearGradient(left, top, right, bottomY,
-                frontColor, darkColor, Shader.TileMode.CLAMP));
-        c.drawRoundRect(new RectF(left, top + boxH * 0.20f, right, bottomY), r, r, p);
-        p.setShader(null);
-
-        // Overhanging lid
-        float lidH = boxH * 0.24f;
-        p.setColor(frontColor);
-        c.drawRoundRect(new RectF(left - 1.5f * density, top, right + 1.5f * density, top + lidH), r, r, p);
-        // Lid cast shadow line
-        p.setColor(0x45000000);
-        c.drawRect(left, top + lidH, right, top + lidH + 1.4f * density, p);
-
-        // Crossed satin ribbons
-        float ribW = Math.max(2.6f * density, boxW * 0.17f);
-        p.setColor(ribbonColor);
-        c.drawRect(centerX - ribW * 0.5f, top, centerX + ribW * 0.5f, bottomY, p);
-        c.drawRect(left, top + boxH * 0.52f - ribW * 0.4f, right, top + boxH * 0.52f + ribW * 0.4f, p);
-
-        // Twin curved ribbon bow loops on top
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(Math.max(1.6f * density, ribW * 0.48f));
-        float bowW = boxW * 0.24f;
-        float bowH = boxH * 0.24f;
-        Path bowL = new Path();
-        bowL.moveTo(centerX, top);
-        bowL.cubicTo(centerX - bowW * 1.15f, top - bowH * 1.1f,
-                centerX - bowW * 1.25f, top + bowH * 0.15f, centerX, top);
-        c.drawPath(bowL, p);
-        Path bowR = new Path();
-        bowR.moveTo(centerX, top);
-        bowR.cubicTo(centerX + bowW * 1.15f, top - bowH * 1.1f,
-                centerX + bowW * 1.25f, top + bowH * 0.15f, centerX, top);
-        c.drawPath(bowR, p);
-        p.setStyle(Paint.Style.FILL);
-        c.drawCircle(centerX, top, ribW * 0.36f, p);
-    }
-
-    private void drawSantaHat(Canvas c, Paint p, float centerX, float bottomY, float size) {
-        float brimW = size * 1.05f;
-        float brimH = size * 0.28f;
-        float hatH = size * 0.92f;
-
-        // Soft contact shadow on snow
-        p.setColor(0x4A030B14);
-        c.drawOval(new RectF(centerX - brimW * 0.56f, bottomY - brimH * 0.22f,
-                centerX + brimW * 0.68f, bottomY + brimH * 0.35f), p);
-
-        // Curved red velvet hat body with drooping tip to the right
-        float tipX = centerX + brimW * 0.62f;
-        float tipY = bottomY - hatH * 0.32f;
-        Path cone = new Path();
-        cone.moveTo(centerX - brimW * 0.44f, bottomY - brimH * 0.35f);
-        cone.cubicTo(centerX - brimW * 0.30f, bottomY - hatH * 1.02f,
-                centerX + brimW * 0.32f, bottomY - hatH * 1.08f,
-                tipX, tipY);
-        cone.quadTo(centerX + brimW * 0.36f, bottomY - hatH * 0.42f,
-                centerX + brimW * 0.44f, bottomY - brimH * 0.35f);
-        cone.close();
-        p.setShader(new LinearGradient(centerX - brimW * 0.4f, bottomY - hatH,
-                centerX + brimW * 0.5f, bottomY,
-                new int[]{0xFFE63946, 0xFFC1121F, 0xFF7A0B14},
-                new float[]{0f, 0.58f, 1f}, Shader.TileMode.CLAMP));
-        c.drawPath(cone, p);
-        p.setShader(null);
-
-        // Subtle velvet fold highlight
-        p.setColor(0x36FFFFFF);
-        Path fold = new Path();
-        fold.moveTo(centerX - brimW * 0.28f, bottomY - brimH * 0.55f);
-        fold.quadTo(centerX - brimW * 0.05f, bottomY - hatH * 0.82f,
-                centerX + brimW * 0.26f, bottomY - hatH * 0.68f);
-        fold.quadTo(centerX + brimW * 0.02f, bottomY - hatH * 0.68f,
-                centerX - brimW * 0.16f, bottomY - brimH * 0.50f);
-        fold.close();
-        c.drawPath(fold, p);
-
-        // Fluffy scalloped white fur brim (overlapping soft circles)
-        int puffs = 6;
-        float puffR = brimH * 0.62f;
-        for (int i = 0; i < puffs; i++) {
-            float u = i / (float) (puffs - 1);
-            float px = centerX - brimW * 0.44f + u * brimW * 0.88f;
-            float py = bottomY - brimH * 0.24f - (float) Math.sin(u * Math.PI) * brimH * 0.16f;
-            p.setColor(0xFFC5D2E0);
-            c.drawCircle(px, py + 1.2f * density, puffR, p);
-            p.setColor(0xFFF5F8FC);
-            c.drawCircle(px, py, puffR * 0.94f, p);
-        }
-
-        // Fluffy white pom-pom at drooping tip
-        float pomR = size * 0.17f;
-        p.setShader(new RadialGradient(tipX - pomR * 0.25f, tipY - pomR * 0.25f, pomR * 1.25f,
-                0xFFFFFFFF, 0xFFC8D6E5, Shader.TileMode.CLAMP));
-        c.drawCircle(tipX, tipY, pomR, p);
-        p.setShader(null);
-    }
-
-    private void drawFivePointStar(Canvas c, Paint p, float cx, float cy,
-                                   float outerR, float innerR, int color) {
         Path star = new Path();
-        for (int i = 0; i < 10; i++) {
-            double angle = Math.toRadians(-90 + i * 36);
-            float r = (i % 2 == 0) ? outerR : innerR;
-            float x = cx + (float) (Math.cos(angle) * r);
-            float y = cy + (float) (Math.sin(angle) * r);
-            if (i == 0) star.moveTo(x, y);
-            else star.lineTo(x, y);
-        }
+        float arm = r * 0.94f, waist = r * 0.13f;
+        star.moveTo(r, r - arm);
+        star.lineTo(r + waist, r - waist);
+        star.lineTo(r + arm, r);
+        star.lineTo(r + waist, r + waist);
+        star.lineTo(r, r + arm);
+        star.lineTo(r - waist, r + waist);
+        star.lineTo(r - arm, r);
+        star.lineTo(r - waist, r - waist);
         star.close();
-        p.setColor(color);
+        p.setColor(core);
         c.drawPath(star, p);
+        return bmp;
     }
 
     private static Bitmap makeGlowSprite(int size, int inner, int mid, int outer) {
@@ -653,44 +401,29 @@ final class DynamicSkinRenderer {
             for (int i = 0; i < 4; i++) {
                 sLife[i] = -rng.nextFloat() * 1.8f; // staggered spawn delay
             }
-        } else if (SKIN_CHRISTMAS.equals(skinId)) {
-            // 35 delicate micro fairy-light bulbs placed precisely along the 5 curved garlands + 32 snowflakes
-            float cx = width * 0.50f;
-            float topY = height * 0.11f;
-            float treeH = height * 0.79f;
-            float maxW = Math.min(width * 0.34f, treeH * 0.66f);
-            int idx = 0;
-            int[] bulbsPerGarland = {4, 6, 7, 8, 10};
-            for (int g = 0; g < 5; g++) {
-                float[] arc = christmasGarlandArc(cx, topY, treeH, maxW, g);
-                int count = bulbsPerGarland[g];
-                for (int b = 0; b < count; b++) {
-                    float u = (b + 0.5f) / (float) count;
-                    float inv = 1f - u;
-                    // Quadratic Bezier point along garland wire
-                    px[idx] = inv * inv * arc[0] + 2f * inv * u * arc[2] + u * u * arc[4];
-                    py[idx] = inv * inv * arc[1] + 2f * inv * u * arc[3] + u * u * arc[5];
-                    pSize[idx] = (4.8f + (idx % 3) * 1.1f) * density;
-                    pPhase[idx] = idx * 0.68f;
-                    pVrot[idx] = 1.5f + (idx % 4) * 0.45f;
-                    // Mostly warm golden micro-lights with subtle ruby/emerald accents
-                    pSprite[idx] = (idx % 5 == 0) ? 1 : (idx % 7 == 0) ? 3 : 0;
-                    pColor[idx] = 1; // kind=1 fairy light
-                    idx++;
-                }
-            }
-            int lights = idx;
-            int snow = 32;
-            activeCount = lights + snow;
-            for (int i = lights; i < activeCount; i++) {
-                px[i] = rng.nextFloat() * width;
-                py[i] = rng.nextFloat() * height;
-                vy[i] = (14f + rng.nextFloat() * 22f) * density;
-                pSize[i] = (3.5f + rng.nextFloat() * 5.2f) * density;
+        } else if (isChristmasSkin(skinId)) {
+            // 36 twinkling diamond starburst sparkles placed inside the artwork's pine-tree cone
+            // + 28 gently rising stardust micro-sparkles drifting up from the glowing floor ring
+            float cx = artLeft + artW * 0.50f;
+            float coneTop = artTop + artH * 0.20f;
+            float coneH = artH * 0.62f;
+            float coneHalfW = artW * 0.20f;
+            int sparkles = 36;
+            for (int i = 0; i < sparkles; i++) {
+                float u = (float) Math.sqrt(rng.nextFloat()); // denser toward wider lower boughs
+                float spread = (rng.nextFloat() * 2f - 1f) * coneHalfW * (0.14f + 0.88f * u);
+                px[i] = cx + spread;
+                py[i] = coneTop + u * coneH;
+                pSize[i] = (6.5f + rng.nextFloat() * 8.5f) * density;
                 pPhase[i] = rng.nextFloat() * 6.283f;
-                pVrot[i] = 0.8f + rng.nextFloat() * 1.4f;
-                pSprite[i] = 4;
-                pColor[i] = 0; // kind=0 snow
+                pVrot[i] = 1.6f + rng.nextFloat() * 2.4f;
+                pSprite[i] = (i % 3 == 0) ? 1 : 2;
+                pColor[i] = 1; // kind=1 tree twinkle
+            }
+            int dust = 28;
+            activeCount = sparkles + dust;
+            for (int i = sparkles; i < activeCount; i++) {
+                spawnChristmasDust(i, true);
             }
         } else if (SKIN_SPARKS.equals(skinId)) {
             // 85 golden iron-flower fountain sparks
@@ -778,27 +511,59 @@ final class DynamicSkinRenderer {
         }
     }
 
+    private void spawnChristmasDust(int i, boolean randomAge) {
+        float cx = artLeft + artW * 0.50f;
+        float ringY = artTop + artH * 0.85f;
+        float ringRx = artW * 0.34f;
+        float angle = rng.nextFloat() * 6.283f;
+        px[i] = cx + (float) Math.cos(angle) * ringRx * (0.45f + 0.55f * rng.nextFloat());
+        py[i] = ringY + (float) Math.sin(angle) * artH * 0.055f;
+        vx[i] = (rng.nextFloat() - 0.5f) * 9f * density;
+        vy[i] = -(10f + rng.nextFloat() * 18f) * density;
+        pMaxLife[i] = 2.0f + rng.nextFloat() * 2.6f;
+        pLife[i] = randomAge ? rng.nextFloat() * pMaxLife[i] : pMaxLife[i];
+        pSize[i] = (3.2f + rng.nextFloat() * 4.2f) * density;
+        pPhase[i] = rng.nextFloat() * 6.283f;
+        pVrot[i] = 2.0f + rng.nextFloat() * 2.2f;
+        pSprite[i] = 3;
+        pColor[i] = 0; // kind=0 floating stardust
+        if (randomAge) {
+            float age = pMaxLife[i] - pLife[i];
+            px[i] += vx[i] * age;
+            py[i] += vy[i] * age;
+        }
+    }
+
     private void stepAndDrawChristmas(Canvas c, float dt, float gain) {
-        // Tree apex star gentle pulse
-        float apexPulse = 0.65f + 0.35f * (float) Math.sin(elapsedSec * 2.4f);
-        drawSprite(c, sprites[0], width * 0.50f, height * 0.11f,
-                (18f + 7f * apexPulse) * density, Math.round(220 * apexPulse * gain));
+        // Soft breathing halo on the star / heart topper
+        float apexPulse = 0.55f + 0.45f * (float) Math.sin(elapsedSec * 2.2f);
+        float topperY = artTop + artH * (SKIN_CHRISTMAS_PINK.equals(skinId) ? 0.145f : 0.125f);
+        drawSprite(c, sprites[0], artLeft + artW * 0.50f, topperY,
+                (26f + 10f * apexPulse) * density, Math.round(165 * apexPulse * gain));
 
         for (int i = 0; i < activeCount; i++) {
             if (pColor[i] == 1) {
-                // Breathing fairy light on tree
-                float pulse = 0.30f + 0.70f * (0.5f + 0.5f * (float) Math.sin(elapsedSec * pVrot[i] + pPhase[i]));
-                drawSprite(c, sprites[pSprite[i]], px[i], py[i],
-                        pSize[i] * (0.82f + 0.36f * pulse), Math.round(245 * pulse * gain));
-            } else {
-                // Drifting snowflake
-                py[i] += vy[i] * dt;
-                px[i] += (float) Math.sin(elapsedSec * pVrot[i] + pPhase[i]) * 12f * density * dt;
-                if (py[i] > height + 10 * density) {
-                    py[i] = -8 * density;
-                    px[i] = rng.nextFloat() * width;
+                // Crisp twinkling diamond starburst glints on the pine needles & light ribbons
+                float s = 0.5f + 0.5f * (float) Math.sin(elapsedSec * pVrot[i] + pPhase[i]);
+                float pulse = s * s * s; // sharp sparkle peak, quiet between flashes
+                if (pulse > 0.06f) {
+                    drawSprite(c, sprites[pSprite[i]], px[i], py[i],
+                            pSize[i] * (0.55f + 0.70f * pulse), Math.round(235 * pulse * gain));
                 }
-                drawSprite(c, sprites[4], px[i], py[i], pSize[i], Math.round(205 * gain));
+            } else {
+                // Gently rising luminous stardust from the glowing floor ring
+                pLife[i] -= dt;
+                if (pLife[i] <= 0f || py[i] < artTop) {
+                    spawnChristmasDust(i, false);
+                    continue;
+                }
+                px[i] += (vx[i] + (float) Math.sin(elapsedSec * pVrot[i] + pPhase[i]) * 7f * density) * dt;
+                py[i] += vy[i] * dt;
+                float prog = 1f - pLife[i] / pMaxLife[i];
+                float fade = prog < 0.2f ? (prog / 0.2f) : (pLife[i] / (pMaxLife[i] * 0.8f));
+                float tw = 0.55f + 0.45f * (float) Math.sin(elapsedSec * 4.5f + pPhase[i]);
+                int a = Math.round(210 * Math.max(0f, Math.min(1f, fade)) * tw * gain);
+                drawSprite(c, sprites[3], px[i], py[i], pSize[i] * (0.75f + 0.35f * tw), a);
             }
         }
     }

@@ -10,6 +10,7 @@ import android.view.inputmethod.InputConnection;
 
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -28,6 +29,8 @@ public final class ImeService extends InputMethodService implements KeyboardView
     private static final String PREFS = "minime";
     private static final String KEY_NINE = "nine_key";
     private static final String KEY_AI_RERANK = "ai_rerank";
+    private static final String KEY_FREQUENT_HINT = "frequent_hint_pulse";
+    private static final String KEY_KEEP_SCREEN_ON = "keep_screen_on";
 
     private final Dict dict = new Dict();
     private final BigramLm bigramLm = new BigramLm();
@@ -39,10 +42,20 @@ public final class ImeService extends InputMethodService implements KeyboardView
     private final List<String> candidates = new ArrayList<>();
     private PinyinEngine engine;
     private UserLexicon userLexicon;
+    private QuickReplyStore quickReplyStore;
     private ClipboardHistory clipboardHistory;
     private android.content.ClipboardManager clipboardManager;
     private android.content.ClipboardManager.OnPrimaryClipChangedListener clipboardListener;
     private android.widget.LinearLayout clipboardBody;
+    private android.widget.LinearLayout quickReplyBody;
+    private android.widget.TextView pasteHubBanner;
+    private final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable hidePasteHubBanner = () -> {
+        if (pasteHubBanner != null) pasteHubBanner.setVisibility(View.GONE);
+    };
+    private String quickClipText;
+    private String lastOfferedClipKey;
+    private String lastCopiedOrCutText;
 
     private KeyboardView keyboardView;
     private android.widget.FrameLayout inputRoot;
@@ -75,6 +88,8 @@ public final class ImeService extends InputMethodService implements KeyboardView
     private int emojiCategory;
     private UndoSelection undo;
     private String lastCommittedWord = "";
+    private final NextWordPredictor predictor = new NextWordPredictor();
+    private boolean predictionMode;
     private char lastDeletedDigit;
     private long lastDeletedTimeMs;
     private static final class UndoSelection {
@@ -87,6 +102,9 @@ public final class ImeService extends InputMethodService implements KeyboardView
     }
     private volatile boolean dictReady;
     private volatile boolean aiRerankEnabled = true;
+    private volatile boolean frequentHintEnabled = true;
+    private volatile boolean keepScreenOnEnabled = true;
+    private boolean imeWindowVisible;
     private boolean destroyed;
     /** Unresolved T9 keys survive a hide/show of the same editor, never a new editor. */
     private boolean resumeUnresolvedInput;
@@ -97,10 +115,15 @@ public final class ImeService extends InputMethodService implements KeyboardView
         engine = new PinyinEngine(dict);
         userLexicon = new UserLexicon(getFilesDir());
         userLexicon.load();
+        quickReplyStore = new QuickReplyStore(getFilesDir());
+        quickReplyStore.load();
         engine.setUserLexicon(userLexicon);
+        predictor.setUserLexicon(userLexicon);
         SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
         nineKey = p.getBoolean(KEY_NINE, false);
         aiRerankEnabled = p.getBoolean(KEY_AI_RERANK, true);
+        frequentHintEnabled = p.getBoolean(KEY_FREQUENT_HINT, true);
+        keepScreenOnEnabled = p.getBoolean(KEY_KEEP_SCREEN_ON, true);
         startClipboardTracking();
         loadDictionaryAsync();
     }
@@ -127,10 +150,16 @@ public final class ImeService extends InputMethodService implements KeyboardView
                     dictReady = false;
                     android.util.Log.w(TAG, "dict load failed", e);
                 }
+                try (InputStream in = getAssets().open("next_phrases.tsv")) {
+                    predictor.load(in);
+                } catch (Exception e) {
+                    android.util.Log.w(TAG, "Next-phrase load failed", e);
+                }
                 try (InputStream in = getAssets().open("bigram.bgq")) {
                     long tb = System.currentTimeMillis();
                     bigramLm.load(in);
                     engine.setBigramLm(bigramLm);
+                    predictor.setBigramLm(bigramLm);
                     android.util.Log.i(TAG, "bigram loaded: " + bigramLm.edgeCount() + " edges in "
                             + (System.currentTimeMillis() - tb) + " ms");
                 } catch (Exception e) {
@@ -154,6 +183,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
             if (!aiRerankEnabled || destroyed) return;
             if (neuralReranker.isLoaded()) {
                 engine.setNeuralReranker(neuralReranker);
+                predictor.setNeuralReranker(neuralReranker);
                 return;
             }
             try (InputStream in = getAssets().open("reranker-4m.safetensors")) {
@@ -162,9 +192,11 @@ public final class ImeService extends InputMethodService implements KeyboardView
                 if (!aiRerankEnabled || destroyed) {
                     neuralReranker.close();
                     engine.setNeuralReranker(null);
+                    predictor.setNeuralReranker(null);
                     return;
                 }
                 engine.setNeuralReranker(neuralReranker);
+                predictor.setNeuralReranker(neuralReranker);
                 android.util.Log.i(TAG, "reranker-4m loaded: native=" + neuralReranker.isNativeAccelerated()
                         + " neon=" + neuralReranker.hasNeon() + " in "
                         + (System.currentTimeMillis() - tn) + " ms");
@@ -179,6 +211,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
         aiRerankEnabled = enabled;
         if (!enabled) {
             engine.setNeuralReranker(null);
+            predictor.setNeuralReranker(null);
             new Thread(() -> {
                 synchronized (neuralReranker) {
                     if (!aiRerankEnabled || destroyed) neuralReranker.close();
@@ -187,6 +220,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
             refreshCandidates();
         } else if (neuralReranker.isLoaded()) {
             engine.setNeuralReranker(neuralReranker);
+            predictor.setNeuralReranker(neuralReranker);
             refreshCandidates();
         } else {
             new Thread(() -> {
@@ -198,6 +232,30 @@ public final class ImeService extends InputMethodService implements KeyboardView
         }
     }
 
+    private void onFrequentHintChanged() {
+        frequentHintEnabled = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_FREQUENT_HINT, true);
+        if (keyboardView != null) keyboardView.setFrequentHintEnabled(frequentHintEnabled);
+    }
+
+    private void onKeepScreenOnChanged() {
+        keepScreenOnEnabled = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_KEEP_SCREEN_ON, true);
+        applyKeepScreenOn();
+    }
+
+    /** Keeps screen awake while IME is actively shown when enabled; releases immediately when hidden or disabled. */
+    private void applyKeepScreenOn() {
+        boolean active = keepScreenOnEnabled && imeWindowVisible && !destroyed;
+        if (inputRoot != null) inputRoot.setKeepScreenOn(active);
+        if (keyboardView != null) keyboardView.setKeepScreenOn(active);
+        if (getWindow() != null && getWindow().getWindow() != null) {
+            if (active) {
+                getWindow().getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                getWindow().getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        }
+    }
+
     @Override
     public View onCreateInputView() {
         startClipboardTracking();
@@ -206,6 +264,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
         keyboardView.setNineKey(nineKey);
         keyboardView.setChineseMode(chinese);
         keyboardView.setPage(page);
+        keyboardView.setFrequentHintEnabled(frequentHintEnabled);
         inputRoot = new android.widget.FrameLayout(this) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 keyboardView.measure(widthSpec, heightSpec);
@@ -257,6 +316,8 @@ public final class ImeService extends InputMethodService implements KeyboardView
             engine.setContextText(null);
             engine.setLandscape(isLandscape());
         }
+        predictor.setUserLexicon(secureField ? null : userLexicon);
+        predictionMode = false;
         clearRaw();
         composingShown = "";
         candidates.clear();
@@ -278,6 +339,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
         selectionAnchor = -1;
         secureField = isPasswordField(info);
         if (!resume) {
+            predictionMode = false;
             clearRaw();
             composingShown = "";
             candidates.clear();
@@ -287,25 +349,65 @@ public final class ImeService extends InputMethodService implements KeyboardView
         }
         closePanel();
         if (keyboardView != null) {
+            SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+            frequentHintEnabled = sp.getBoolean(KEY_FREQUENT_HINT, true);
+            keepScreenOnEnabled = sp.getBoolean(KEY_KEEP_SCREEN_ON, true);
+            imeWindowVisible = true;
+            applyKeepScreenOn();
             applyKeyboardTheme(KeyboardTheme.load(this));
             keyboardView.reloadBackground();
             keyboardView.setSecure(secureField);
             keyboardView.setNineKey(nineKey);
             keyboardView.setChineseMode(chinese);
             keyboardView.setPage(page);
+            keyboardView.setFrequentHintEnabled(frequentHintEnabled);
+            keyboardView.setPredictionMode(false);
+            keyboardView.setFrequentCandidates(Collections.<String>emptySet());
             keyboardView.setComposing("");
             keyboardView.setCandidates(candidates);
             keyboardView.setSyllables(null);
-            if (resume) refreshCandidates();
+            if (resume) {
+                dismissQuickClip();
+                refreshCandidates();
+            } else {
+                startClipboardTracking();
+                captureClipboard(false);
+                refreshQuickClipOffer();
+            }
         }
     }
 
     @Override
+    public void onWindowShown() {
+        super.onWindowShown();
+        imeWindowVisible = true;
+        applyKeepScreenOn();
+    }
+
+    @Override
+    public void onWindowHidden() {
+        imeWindowVisible = false;
+        applyKeepScreenOn();
+        super.onWindowHidden();
+    }
+
+    @Override
+    public void onFinishInputView(boolean finishingInput) {
+        imeWindowVisible = false;
+        applyKeepScreenOn();
+        super.onFinishInputView(finishingInput);
+    }
+
+    @Override
     public void onFinishInput() {
+        imeWindowVisible = false;
+        applyKeepScreenOn();
+        dismissQuickClip();
         resumeUnresolvedInput = false;
         finishEnglishPreview();
         super.onFinishInput();
         undo = null;
+        predictionMode = false;
         selectionAnchor = -1;
         clearRaw();
         composingShown = "";
@@ -323,13 +425,19 @@ public final class ImeService extends InputMethodService implements KeyboardView
     @Override
     public void onDestroy() {
         destroyed = true;
+        imeWindowVisible = false;
+        applyKeepScreenOn();
+        mainHandler.removeCallbacks(hidePasteHubBanner);
         if (clipboardManager != null && clipboardListener != null)
             clipboardManager.removePrimaryClipChangedListener(clipboardListener);
         clipboardBody = null;
+        quickReplyBody = null;
+        pasteHubBanner = null;
         // Final lifecycle barrier: a replacement service must load the latest
         // history. Ordinary field switches save in the background above.
         if (userLexicon != null) userLexicon.flush();
         if (engine != null) engine.setNeuralReranker(null);
+        predictor.setNeuralReranker(null);
         neuralReranker.close();
         super.onDestroy();
     }
@@ -387,6 +495,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
     }
 
     private void insertChar(char c, T9Corrector.Tap tap) {
+        dismissQuickClip();
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) {
             return;
@@ -455,6 +564,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
 
     @Override
     public void onBackspace() {
+        dismissQuickClip();
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) {
             undo = null;
@@ -501,6 +611,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
             updateComposing(ic);
             return;
         }
+        clearPredictions();
         clearLastCommittedWord();
         ic.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL));
         ic.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL));
@@ -508,6 +619,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
 
     @Override
     public void onSpace() {
+        dismissQuickClip();
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) {
             return;
@@ -516,11 +628,12 @@ public final class ImeService extends InputMethodService implements KeyboardView
             commitLiteral(ic, " ");
             return;
         }
-        if (!candidates.isEmpty()) {
+        if (!candidates.isEmpty() && !predictionMode) {
             commitCandidate(0, true);
         } else if (composing.length() > 0) {
             if (!nineKey) commitText(ic, withBreaks(composing.toString()));
         } else {
+            clearPredictions();
             clearLastCommittedWord();
             commitText(ic, " ");
         }
@@ -528,6 +641,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
 
     @Override
     public void onEnter() {
+        dismissQuickClip();
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) {
             return;
@@ -549,6 +663,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
             }
             return;
         }
+        clearPredictions();
         EditorInfo info = getCurrentInputEditorInfo();
         undo = null;
         int action = info == null ? EditorInfo.IME_ACTION_NONE
@@ -568,6 +683,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
         if (composing.length() > 0 && ic != null) {
             commitPending(ic);
         }
+        clearPredictions();
         chinese = !chinese;
         undo = null;
         page = KeyboardView.PAGE_LETTERS;
@@ -602,6 +718,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
     @Override public void onPage(int value) {
         InputConnection ic = getCurrentInputConnection();
         if (ic != null) commitPending(ic);
+        clearPredictions();
         undo = null;
         page = value;
         if (keyboardView != null) keyboardView.setPage(page);
@@ -867,6 +984,8 @@ public final class ImeService extends InputMethodService implements KeyboardView
         candidates.clear();
         syllableRanges.clear();
         if (keyboardView != null) {
+            keyboardView.setPredictionMode(false);
+            keyboardView.setFrequentCandidates(Collections.<String>emptySet());
             keyboardView.setComposing("");
             keyboardView.setCandidates(candidates);
             keyboardView.setSyllables(null);
@@ -875,6 +994,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
 
     private void refreshCandidates() {
         if (resumeUnresolvedInput) return; // Do not republish a hidden, unresolved preview.
+        predictionMode = false;
         candidates.clear();
         partialCandidates.clear();
         mixedCandidates.clear();
@@ -882,6 +1002,8 @@ public final class ImeService extends InputMethodService implements KeyboardView
             if (englishSuggestions && !secureField)
                 candidates.addAll(englishLexicon.english(composing.toString(), 40));
             if (keyboardView != null) {
+                keyboardView.setPredictionMode(false);
+                keyboardView.setFrequentCandidates(Collections.<String>emptySet());
                 keyboardView.setComposing(composing.toString());
                 keyboardView.setCandidates(candidates);
                 keyboardView.setPartialCandidates(partialCandidates.keySet());
@@ -963,9 +1085,11 @@ public final class ImeService extends InputMethodService implements KeyboardView
         }
         if (keyboardView != null) {
             // 9-key shows the pinyin strip instead of the raw digit string
+            keyboardView.setPredictionMode(false);
             keyboardView.setComposing(nineKey ? "" : withBreaks(composing.toString()));
             keyboardView.setCandidates(candidates);
-            keyboardView.setPartialCandidates(partialCandidates.keySet());
+            keyboardView.setPartialCandidates(visiblePartialWords());
+            pushFrequentCandidates();
             keyboardView.setSyllables(chips);
             keyboardView.setReadings(readings, focusedSyllable, lockedSyllables.size(), selectedReading);
             keyboardView.setReadingProgress(sequentialIndex >= 0, Math.min(confirmedCount, lockedSyllables.size()));
@@ -980,8 +1104,17 @@ public final class ImeService extends InputMethodService implements KeyboardView
         if (!wholePreview.isEmpty()) candidates.add(wholePreview);
         // Route prefix selections by their word, not their former list index:
         // the preserved whole phrase now occupies the first visible position.
-        for (PinyinEngine.Prefix prefix : focusedCandidates)
-            if (!prefix.word.equals(wholePreview)) addPartial(prefix);
+        // If the user's explicit front-segment pick matches wholePreview AND
+        // leaves genuine remaining keys (e.g. 242 + sideReading "c"/"ch" -> 差,
+        // or 74243 + focusedSyllable "shai" -> 晒), retain its prefix action
+        // instead of dropping it during deduplication.
+        for (PinyinEngine.Prefix prefix : focusedCandidates) {
+            if (prefix.word.equals(wholePreview)) {
+                if (isValidPrefix(prefix)) partialCandidates.put(prefix.word, prefix);
+            } else {
+                addPartial(prefix);
+            }
+        }
     }
 
     /** Keep the first three complete candidates together before offering
@@ -1006,7 +1139,15 @@ public final class ImeService extends InputMethodService implements KeyboardView
                 }
             }
             for (PinyinEngine.Prefix p : engine.leadingCharacters(
-                    composing.toString(), lockedSyllables.get(0))) addPartial(p);
+                    composing.toString(), lockedSyllables.get(0))) {
+                addOrBindPartial(p);
+            }
+            if (lockedSyllables.size() > 1 && lockedLen < composing.length()) {
+                for (PinyinEngine.Prefix p : engine.prefixAt(composing.toString(), lockedLen,
+                        Dict.MODE_T9, lockedSyllables, compositionBreaks)) {
+                    addOrBindPartial(p);
+                }
+            }
             for (String word : full) if (!candidates.contains(word)) candidates.add(word);
             return;
         }
@@ -1034,6 +1175,29 @@ public final class ImeService extends InputMethodService implements KeyboardView
         // instead of occupying the first row (e.g. 卢比 for kuailai).
         for (String word : full) if (!candidates.contains(word)) candidates.add(word);
         for (PinyinEngine.Prefix p : prefixes) if (!full.contains(p.word)) addPartial(p);
+    }
+
+    private boolean isValidPrefix(PinyinEngine.Prefix p) {
+        if (p == null || p.consumed <= 0 || p.consumed >= composing.length()) return false;
+        String expected = p.typed != null ? p.typed : (nineKey ? Dict.digitsOf(p.key) : p.key);
+        return expected != null && expected.length() == p.consumed
+                && composing.toString().startsWith(expected);
+    }
+
+    private java.util.Set<String> visiblePartialWords() {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        for (java.util.Map.Entry<String, PinyinEngine.Prefix> e : partialCandidates.entrySet()) {
+            if (isValidPrefix(e.getValue())) out.add(e.getKey());
+        }
+        return out;
+    }
+
+    private void addOrBindPartial(PinyinEngine.Prefix p) {
+        if (candidates.contains(p.word)) {
+            if (isValidPrefix(p)) partialCandidates.put(p.word, p);
+            return;
+        }
+        addPartial(p);
     }
 
     private void addPartial(PinyinEngine.Prefix p) {
@@ -1086,6 +1250,21 @@ public final class ImeService extends InputMethodService implements KeyboardView
             return;
         }
         String word = candidates.get(index);
+        if (predictionMode && composing.length() == 0) {
+            InputConnection ic = getCurrentInputConnection();
+            if (ic == null) return;
+            String prevCommitted = validLastCommitted(ic) ? lastCommittedWord : "";
+            if (!commitText(ic, word)) return;
+            String cleanWord = NextWordPredictor.stripLeadingPunct(word);
+            if (!secureField && userLexicon != null && !cleanWord.isEmpty() && cleanWord.indexOf('，') < 0) {
+                if (!prevCommitted.isEmpty()) userLexicon.learnBigram(prevCommitted, cleanWord);
+                userLexicon.learn(cleanWord);
+            }
+            lastCommittedWord = secureField ? "" : cleanWord;
+            if (engine != null) engine.setContextWord(lastCommittedWord);
+            showNextWordPredictions();
+            return;
+        }
         if (partialCandidates.containsKey(word)) {
             commitPrefix(partialCandidates.get(word));
             return;
@@ -1123,6 +1302,74 @@ public final class ImeService extends InputMethodService implements KeyboardView
         rememberSelection(ic, snapshot);
         lastCommittedWord = secureField ? "" : word;
         if (engine != null) engine.setContextWord(lastCommittedWord);
+        if (explicitPick) showNextWordPredictions();
+    }
+
+    private void pushFrequentCandidates() {
+        if (keyboardView == null) return;
+        if (secureField || predictionMode || !frequentHintEnabled || userLexicon == null || candidates.isEmpty()) {
+            keyboardView.setFrequentCandidates(Collections.<String>emptySet());
+            return;
+        }
+        // Keep up to top-4 strongest personal frequent matches so long-term histories
+        // never turn a returned page into visual noise.
+        List<String> matched = null;
+        for (int i = 0; i < candidates.size(); i++) {
+            String w = candidates.get(i);
+            if (userLexicon.personalFrequentScore(w) > 0) {
+                if (matched == null) matched = new ArrayList<String>();
+                matched.add(w);
+            }
+        }
+        if (matched == null) {
+            keyboardView.setFrequentCandidates(Collections.<String>emptySet());
+            return;
+        }
+        if (matched.size() > 4) {
+            Collections.sort(matched, (a, b) -> Integer.compare(
+                    userLexicon.personalFrequentScore(b), userLexicon.personalFrequentScore(a)));
+            matched = matched.subList(0, 4);
+        }
+        keyboardView.setFrequentCandidates(new java.util.HashSet<String>(matched));
+    }
+
+    private void clearPredictions() {
+        if (!predictionMode) return;
+        predictionMode = false;
+        if (composing.length() == 0) {
+            candidates.clear();
+            if (keyboardView != null) {
+                keyboardView.setPredictionMode(false);
+                keyboardView.setFrequentCandidates(Collections.<String>emptySet());
+                keyboardView.setCandidates(candidates);
+                keyboardView.setPartialCandidates(Collections.<String>emptySet());
+            }
+        }
+    }
+
+    private void showNextWordPredictions() {
+        predictionMode = false;
+        if (keyboardView != null) keyboardView.setPredictionMode(false);
+        if (!chinese || secureField || composing.length() > 0
+                || page != KeyboardView.PAGE_LETTERS
+                || (quickClipText != null && !quickClipText.isEmpty())
+                || !predictor.isLoaded()) {
+            return;
+        }
+        String ctx = readCommittedContext();
+        List<String> preds = predictor.predict(ctx, lastCommittedWord, 16, aiRerankEnabled);
+        if (preds.isEmpty()) return;
+        predictionMode = true;
+        candidates.clear();
+        partialCandidates.clear();
+        mixedCandidates.clear();
+        candidates.addAll(preds);
+        if (keyboardView != null) {
+            keyboardView.setPredictionMode(true);
+            keyboardView.setFrequentCandidates(Collections.<String>emptySet());
+            keyboardView.setCandidates(candidates);
+            keyboardView.setPartialCandidates(Collections.<String>emptySet());
+        }
     }
 
     private boolean validLastCommitted(InputConnection ic) {
@@ -1159,6 +1406,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
 
     private boolean commitText(InputConnection ic, String text) {
         undo = null;
+        predictionMode = false;
         selectionAnchor = -1;
         boolean ok = ic.commitText(text, 1);
         clearRaw();
@@ -1169,6 +1417,8 @@ public final class ImeService extends InputMethodService implements KeyboardView
         resetPicker();
         phraseText = phraseKey = "";
         if (keyboardView != null) {
+            keyboardView.setPredictionMode(false);
+            keyboardView.setFrequentCandidates(Collections.<String>emptySet());
             keyboardView.setComposing("");
             keyboardView.setCandidates(candidates);
             keyboardView.setSyllables(null);
@@ -1186,6 +1436,10 @@ public final class ImeService extends InputMethodService implements KeyboardView
         } finally {
             ic.endBatchEdit();
         }
+        if (chinese && !secureField && page == KeyboardView.PAGE_LETTERS
+                && ("，".equals(text) || ",".equals(text))) {
+            showNextWordPredictions();
+        }
     }
 
     private void commitPending(InputConnection ic) {
@@ -1195,8 +1449,11 @@ public final class ImeService extends InputMethodService implements KeyboardView
             return;
         }
         // Punctuation/mode changes confirm the entire composition, not just
-        // the front segment currently displayed in the picker.
-        if (focusedSyllable >= 0 || sideReading != null) { resetPicker(); refreshCandidates(); }
+        // the front segment currently displayed in the picker or locked sidebar.
+        if (focusedSyllable >= 0 || sideReading != null || sequentialIndex >= 0) {
+            resetPicker();
+            refreshCandidates();
+        }
         while (composing.length() > 0) {
             int before = composing.length();
             if (!candidates.isEmpty()) commitCandidate(0, false);
@@ -1216,6 +1473,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
         if (!lastCommittedWord.isEmpty() && (newSelStart != newSelEnd
                 || !validLastCommitted(getCurrentInputConnection()))) {
             clearLastCommittedWord();
+            clearPredictions();
         }
         // user moved the cursor: drop the pending input so it cannot jump.
         // In 9-key mode there is no composing region until a candidate exists,
@@ -1282,7 +1540,10 @@ public final class ImeService extends InputMethodService implements KeyboardView
     }
 
     private void closePanel() {
+        mainHandler.removeCallbacks(hidePasteHubBanner);
         clipboardBody = null;
+        quickReplyBody = null;
+        pasteHubBanner = null;
         if (inputRoot != null && activePanel != null) inputRoot.removeView(activePanel);
         activePanel = null;
         if (keyboardView != null) keyboardView.setVisibility(View.VISIBLE);
@@ -1301,7 +1562,8 @@ public final class ImeService extends InputMethodService implements KeyboardView
                         intent.putExtra("ratio", keyboardView.getWidth()
                                 / (float)(keyboardView.getHeight() - keyboardView.floatingHeight()));
                     startActivity(intent);
-                }, () -> keyboardView.reloadBackground(), this::onAiRerankChanged));
+                }, () -> keyboardView.reloadBackground(),
+                this::onAiRerankChanged, this::onFrequentHintChanged, this::onKeepScreenOnChanged));
     }
 
     private void applyKeyboardTheme(KeyboardTheme theme) {
@@ -1329,7 +1591,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
     @Override public void onHome() {
         android.widget.LinearLayout body = ImePanels.column(this);
         ImePanels.text(this, body, "MiniIME · 离线拼音输入");
-        ImePanels.text(this, body, "九键 / 全拼 / 英文\n无广告，无网络权限；词库与背景图片只保存在本机。");
+        ImePanels.text(this, body, "九键 / 全拼 / 英文 · 离线智能联想\n常选单字与词中字自动提权，翻页折返支持「自用高频词辅助提醒」（可在设置关闭）。\n无广告，无网络权限；词库与背景图片只保存在本机。");
         ImePanels.button(this, body, "选择输入法", () -> {
             android.view.inputmethod.InputMethodManager manager =
                     (android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
@@ -1587,6 +1849,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
             if (remaining.isEmpty() && !assembledText.equals(p.word))
                 userLexicon.learn(assembledText, assembledKey);
         }
+        if (remaining.isEmpty()) showNextWordPredictions();
         closePanel();
     }
 
@@ -1732,11 +1995,10 @@ public final class ImeService extends InputMethodService implements KeyboardView
 
     @Override public void onEditing() {
         android.widget.LinearLayout body = ImePanels.column(this);
-        ImePanels.text(this, body, "空格左右滑动移动光标；开启选择后用箭头扩选。");
         android.widget.LinearLayout arrows = ImePanels.row(this, body);
-        ImePanels.button(this, arrows, "←", () -> onCursorMove(-1));
-        android.widget.Button select = ImePanels.button(this, arrows,
-                selectionAnchor < 0 ? "开始选择" : "结束选择", () -> {});
+        styleCompactActionBtn(ImePanels.button(this, arrows, "←", () -> onCursorMove(-1)));
+        android.widget.Button select = styleCompactActionBtn(ImePanels.button(this, arrows,
+                selectionAnchor < 0 ? "开始选择" : "结束选择", () -> {}));
         select.setOnClickListener(v -> {
             InputConnection ic = getCurrentInputConnection();
             if (ic == null || !canFinishForEditing()) return;
@@ -1745,20 +2007,24 @@ public final class ImeService extends InputMethodService implements KeyboardView
             selectionAnchor = selectionAnchor >= 0 || e == null ? -1 : e.startOffset + e.selectionStart;
             select.setText(selectionAnchor < 0 ? "开始选择" : "结束选择");
         });
-        ImePanels.button(this, arrows, "→", () -> onCursorMove(1));
+        styleCompactActionBtn(ImePanels.button(this, arrows, "→", () -> onCursorMove(1)));
         android.widget.LinearLayout vertical = ImePanels.row(this, body);
-        ImePanels.button(this, vertical, "↑", () -> onCursorVertical(-1));
-        ImePanels.button(this, vertical, "逐字删除", this::deleteEditingCharacter);
-        ImePanels.button(this, vertical, "↓", () -> onCursorVertical(1));
+        styleCompactActionBtn(ImePanels.button(this, vertical, "↑", () -> onCursorVertical(-1)));
+        styleCompactActionBtn(ImePanels.button(this, vertical, "逐字删除", this::deleteEditingCharacter));
+        styleCompactActionBtn(ImePanels.button(this, vertical, "↓", () -> onCursorVertical(1)));
         android.widget.LinearLayout actions = ImePanels.row(this, body);
-        ImePanels.button(this, actions, "全选", () -> editAction(android.R.id.selectAll));
-        android.widget.Button copy = ImePanels.button(this, actions, "复制", () -> editAction(android.R.id.copy));
-        android.widget.Button cut = ImePanels.button(this, actions, "剪切", () -> editAction(android.R.id.cut));
-        ImePanels.button(this, actions, "粘贴", () -> editAction(android.R.id.paste));
+        styleCompactActionBtn(ImePanels.button(this, actions, "全选", () -> editAction(android.R.id.selectAll)));
+        android.widget.Button copy = styleCompactActionBtn(ImePanels.button(this, actions, "复制", () -> editAction(android.R.id.copy)));
+        android.widget.Button cut = styleCompactActionBtn(ImePanels.button(this, actions, "剪切", () -> editAction(android.R.id.cut)));
+        styleCompactActionBtn(ImePanels.button(this, actions, "粘贴", () -> editAction(android.R.id.paste)));
         copy.setEnabled(!secureField); cut.setEnabled(!secureField);
         android.widget.Button history = ImePanels.button(this, body, "剪贴板 · 最近记录", this::onClipboard);
+        history.setSingleLine(true);
+        history.setTextSize(13.5f);
         history.setEnabled(!secureField);
         android.widget.Button restore = ImePanels.button(this, body, "恢复上次误选的拼音", () -> {});
+        restore.setSingleLine(true);
+        restore.setTextSize(13.5f);
         restore.setEnabled(undo != null);
         restore.setOnClickListener(v -> {
             if (!restoreSelection()) { restore.setText("文本已变化，无法恢复"); restore.setEnabled(false); }
@@ -1766,33 +2032,180 @@ public final class ImeService extends InputMethodService implements KeyboardView
         showPanel(ImePanels.wrap(this, "文本编辑", body, this::closePanel));
     }
 
+    private android.widget.Button styleCompactActionBtn(android.widget.Button b) {
+        b.setSingleLine(true);
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        b.setTextSize(13);
+        int pad = ImePanels.dp(this, 4);
+        b.setPadding(pad, 0, pad, 0);
+        return b;
+    }
+
+    private String readClipboardPlainText() {
+        startClipboardTracking();
+        if (clipboardManager == null) return null;
+        try {
+            android.content.ClipData clip = clipboardManager.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return null;
+            CharSequence raw = clip.getItemAt(0).getText();
+            return (raw != null && raw.length() > 0) ? raw.toString() : null;
+        } catch (SecurityException ignored) {
+            return null;
+        }
+    }
+
     void editAction(int id) {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null || !canFinishForEditing()
                 || (secureField && (id == android.R.id.copy || id == android.R.id.cut))) return;
         commitPending(ic); undo = null; selectionAnchor = -1;
+        startClipboardTracking();
         if (id == android.R.id.copy || id == android.R.id.cut) {
             CharSequence selected = ic.getSelectedText(0);
             if (selected == null || selected.length() == 0) {
                 android.widget.Toast.makeText(this, "请先选择文字", android.widget.Toast.LENGTH_SHORT).show();
                 return;
             }
+            String clipStr = selected.toString();
+            boolean handled = ic.performContextMenuAction(id);
+            lastCopiedOrCutText = clipStr;
+            if (clipboardManager != null) {
+                try {
+                    String currentClip = readClipboardPlainText();
+                    if (!handled || !clipStr.equals(currentClip)) {
+                        clipboardManager.setPrimaryClip(android.content.ClipData.newPlainText("MiniIME", clipStr));
+                    }
+                } catch (SecurityException ignored) {
+                }
+            }
+            if (!handled && id == android.R.id.cut) {
+                ic.commitText("", 1);
+            }
+            if (clipboardHistory != null && !secureField) {
+                clipboardHistory.observe(clipStr, true, true);
+            }
+            return;
         }
-        if (!ic.performContextMenuAction(id))
+        if (id == android.R.id.paste) {
+            // Many custom editors/chat apps silently ignore performContextMenuAction(paste)
+            // right after cut/copy. Commit plain clipboard text directly so paste always works.
+            String toPaste = readClipboardPlainText();
+            if (toPaste == null || toPaste.isEmpty()) toPaste = lastCopiedOrCutText;
+            if ((toPaste == null || toPaste.isEmpty()) && !secureField && clipboardHistory != null) {
+                List<String> recent = clipboardHistory.entries();
+                if (!recent.isEmpty()) toPaste = recent.get(0);
+            }
+            if (toPaste != null && !toPaste.isEmpty()) {
+                clearLastCommittedWord();
+                ic.commitText(toPaste, 1);
+                return;
+            }
+            if (!ic.performContextMenuAction(android.R.id.paste)) {
+                android.widget.Toast.makeText(this, "剪贴板为空", android.widget.Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        if (!ic.performContextMenuAction(id)) {
             android.widget.Toast.makeText(this, "当前应用不支持此编辑操作", android.widget.Toast.LENGTH_SHORT).show();
-        else if (id == android.R.id.copy || id == android.R.id.cut) captureClipboard(false);
+        }
     }
 
     private void startClipboardTracking() {
         if (clipboardHistory != null) return;
-        clipboardHistory = new ClipboardHistory(getSharedPreferences("clipboard_history", MODE_PRIVATE));
+        android.content.SharedPreferences prefs = getSharedPreferences("clipboard_history", MODE_PRIVATE);
+        clipboardHistory = new ClipboardHistory(prefs);
+        lastOfferedClipKey = prefs.getString("last_offered_clip", null);
         clipboardManager = (android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
         if (clipboardManager != null) {
             clipboardListener = () -> {
-                if (!destroyed) captureClipboard(true);
+                if (!destroyed) {
+                    captureClipboard(true);
+                    if (composing.length() == 0 && activePanel == null) {
+                        refreshQuickClipOffer();
+                    }
+                }
             };
             clipboardManager.addPrimaryClipChangedListener(clipboardListener);
         }
+    }
+
+    private void dismissQuickClip() {
+        quickClipText = null;
+        if (keyboardView != null) keyboardView.setQuickClipPreview(null);
+    }
+
+    private void refreshQuickClipOffer() {
+        if (keyboardView == null || clipboardManager == null || composing.length() > 0 || activePanel != null) {
+            return;
+        }
+        try {
+            android.content.ClipData clip = clipboardManager.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) {
+                dismissQuickClip();
+                return;
+            }
+            android.content.ClipDescription description = clip.getDescription();
+            boolean sensitive = android.os.Build.VERSION.SDK_INT >= 24
+                    && description != null && description.getExtras() != null
+                    && description.getExtras().getBoolean("android.content.extra.IS_SENSITIVE", false);
+            CharSequence raw = clip.getItemAt(0).getText();
+            if (raw == null) {
+                dismissQuickClip();
+                return;
+            }
+            String text = raw.toString();
+            if (text.trim().isEmpty()) {
+                dismissQuickClip();
+                return;
+            }
+            long ts = (android.os.Build.VERSION.SDK_INT >= 26 && description != null)
+                    ? description.getTimestamp() : 0L;
+            String key = ts + ":" + text.length() + ":" + text.hashCode();
+            if (key.equals(lastOfferedClipKey)) {
+                return;
+            }
+            lastOfferedClipKey = key;
+            getSharedPreferences("clipboard_history", MODE_PRIVATE)
+                    .edit().putString("last_offered_clip", key).apply();
+            quickClipText = text;
+            String preview;
+            if (sensitive) {
+                preview = "已复制敏感内容 · 点击一键粘贴";
+            } else {
+                preview = text.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ')
+                        .replaceAll(" {2,}", " ").trim();
+                if (preview.length() > 64) preview = preview.substring(0, 64) + "…";
+            }
+            keyboardView.setQuickClipPreview(preview);
+        } catch (SecurityException ignored) {
+            // Some Android/OEM versions deny clipboard access until focus settles.
+        }
+    }
+
+    @Override
+    public void onQuickClipPaste() {
+        String text = quickClipText;
+        dismissQuickClip();
+        if (text == null || text.isEmpty()) return;
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        commitText(ic, text);
+        clearLastCommittedWord();
+    }
+
+    @Override
+    public void onQuickClipDismiss() {
+        dismissQuickClip();
+    }
+
+    @Override
+    public void onClearPredictions() {
+        clearPredictions();
+    }
+
+    @Override
+    public void onPasteHub() {
+        openPasteHub(0);
     }
 
     private void captureClipboard(boolean newCopy) {
@@ -1814,20 +2227,101 @@ public final class ImeService extends InputMethodService implements KeyboardView
     }
 
     void onClipboard() {
-        if (secureField) return;
+        openPasteHub(0);
+    }
+
+    private void openPasteHub(int initialTab) {
         startClipboardTracking();
-        captureClipboard(false);
-        android.widget.LinearLayout body = ImePanels.column(this);
-        showPanel(ImePanels.wrap(this, "剪贴板", body, this::closePanel));
-        clipboardBody = body;
+        if (!secureField) captureClipboard(false);
+        if (quickReplyStore == null) quickReplyStore = new QuickReplyStore(getFilesDir());
+        quickReplyStore.load();
+
+        final KeyboardTheme theme = KeyboardTheme.load(this);
+        android.widget.LinearLayout root = ImePanels.column(this);
+        root.setPadding(0, 0, 0, 0);
+
+        android.widget.LinearLayout tabs = ImePanels.row(this, root);
+        android.widget.TextView banner = new android.widget.TextView(this);
+        banner.setTextSize(12.5f);
+        banner.setSingleLine(true);
+        banner.setGravity(android.view.Gravity.CENTER);
+        banner.setPadding(ImePanels.dp(this, 10), ImePanels.dp(this, 6), ImePanels.dp(this, 10), ImePanels.dp(this, 6));
+        banner.setVisibility(View.GONE);
+        android.graphics.drawable.GradientDrawable bannerBg = new android.graphics.drawable.GradientDrawable();
+        bannerBg.setColor(KeyboardTheme.blend(theme.background, theme.accent, theme.night ? 0.22f : 0.14f));
+        bannerBg.setCornerRadius(ImePanels.dp(this, 8));
+        banner.setBackground(bannerBg);
+        banner.setTextColor(theme.accent);
+        android.widget.LinearLayout.LayoutParams bannerLp = new android.widget.LinearLayout.LayoutParams(-1, -2);
+        bannerLp.setMargins(ImePanels.dp(this, 4), ImePanels.dp(this, 4), ImePanels.dp(this, 4), ImePanels.dp(this, 2));
+        banner.setLayoutParams(bannerLp);
+        root.addView(banner);
+
+        android.widget.LinearLayout recentPage = ImePanels.column(this);
+        android.widget.LinearLayout replyPage = ImePanels.column(this);
+        recentPage.setPadding(ImePanels.dp(this, 4), ImePanels.dp(this, 6), ImePanels.dp(this, 4), 0);
+        replyPage.setPadding(ImePanels.dp(this, 4), ImePanels.dp(this, 6), ImePanels.dp(this, 4), 0);
+        root.addView(recentPage);
+        root.addView(replyPage);
+
+        final android.widget.LinearLayout[] pages = {recentPage, replyPage};
+        final String[] tabNames = {"最近记录", "快捷回复"};
+        final android.widget.Button[] tabButtons = new android.widget.Button[2];
+        final int[] selectedTab = {initialTab == 1 ? 1 : 0};
+        Runnable syncTabs = () -> {
+            for (int i = 0; i < 2; i++) {
+                boolean active = selectedTab[0] == i;
+                pages[i].setVisibility(active ? View.VISIBLE : View.GONE);
+                tabButtons[i].setText((active ? "● " : "") + tabNames[i]);
+                tabButtons[i].setTextColor(active ? theme.accent : theme.muted());
+            }
+        };
+        for (int i = 0; i < 2; i++) {
+            final int idx = i;
+            tabButtons[i] = styleCompactActionBtn(ImePanels.button(this, tabs, tabNames[i], () -> {
+                selectedTab[0] = idx;
+                if (idx == 1 && quickReplyStore != null) {
+                    quickReplyStore.load();
+                    renderQuickReplies();
+                } else if (idx == 0) {
+                    if (!secureField) captureClipboard(false);
+                    renderClipboard();
+                }
+                syncTabs.run();
+            }));
+        }
+
+        showPanel(ImePanels.wrap(this, "贴 · 剪贴板与快捷回复", root, this::closePanel));
+        pasteHubBanner = banner;
+        clipboardBody = recentPage;
+        quickReplyBody = replyPage;
         renderClipboard();
+        renderQuickReplies();
+        syncTabs.run();
+    }
+
+    /** Shows immediate in-panel feedback (works reliably even when OEM ROMs suppress IME Toasts). */
+    private void showPasteHubFeedback(String message) {
+        if (pasteHubBanner != null) {
+            KeyboardTheme theme = KeyboardTheme.load(this);
+            pasteHubBanner.setText(message);
+            pasteHubBanner.setTextColor(theme.accent);
+            pasteHubBanner.setVisibility(View.VISIBLE);
+            mainHandler.removeCallbacks(hidePasteHubBanner);
+            mainHandler.postDelayed(hidePasteHubBanner, 2200L);
+        }
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show();
     }
 
     private void renderClipboard() {
         if (clipboardBody == null) return;
         clipboardBody.removeAllViews();
-        if (secureField) return;
-        android.widget.TextView hint = ImePanels.text(this, clipboardBody, "最近 20 条 · 点按粘贴 · 仅保存在本机");
+        if (secureField) {
+            ImePanels.text(this, clipboardBody, "安全输入框已暂停剪贴板历史记录。");
+            ImePanels.recolor(clipboardBody, KeyboardTheme.load(this));
+            return;
+        }
+        android.widget.TextView hint = ImePanels.text(this, clipboardBody, "最近 20 条 · 点按快速上屏 · 仅保存在本机");
         hint.setTextSize(13);
         android.widget.LinearLayout actions = ImePanels.row(this, clipboardBody);
         android.widget.LinearLayout.LayoutParams actionsLp = new android.widget.LinearLayout.LayoutParams(-1, -2);
@@ -1841,11 +2335,13 @@ public final class ImeService extends InputMethodService implements KeyboardView
         clear.setEnabled(!entries.isEmpty());
         if (entries.isEmpty()) {
             ImePanels.text(this, clipboardBody, "暂无记录，复制或剪切文字后会出现在这里。");
+            ImePanels.recolor(clipboardBody, KeyboardTheme.load(this));
             return;
         }
         int padH = ImePanels.dp(this, 12), padV = ImePanels.dp(this, 8);
-        int gap = ImePanels.dp(this, 6), rowGap = ImePanels.dp(this, 4);
-        int removeSize = ImePanels.dp(this, 44);
+        int gap = ImePanels.dp(this, 5), rowGap = ImePanels.dp(this, 4);
+        int removeSize = ImePanels.dp(this, 40);
+        int saveWidth = ImePanels.dp(this, 56);
         for (String text : entries) {
             android.widget.LinearLayout row = ImePanels.row(this, clipboardBody);
             row.setBaselineAligned(false);
@@ -1868,12 +2364,144 @@ public final class ImeService extends InputMethodService implements KeyboardView
             entryLp.setMargins(0, 0, gap, 0);
             entry.setLayoutParams(entryLp);
 
+            boolean alreadySaved = quickReplyStore != null && quickReplyStore.containsText(text);
+            android.widget.Button saveReply = ImePanels.button(this, row, alreadySaved ? "✓ 已存" : "存短句", () -> {
+                if (quickReplyStore == null) quickReplyStore = new QuickReplyStore(getFilesDir());
+                if (quickReplyStore.add(text) != null) {
+                    showPasteHubFeedback("✓ 已存为快捷回复短句");
+                    renderClipboard();
+                    renderQuickReplies();
+                } else {
+                    showPasteHubFeedback("该短句已在快捷回复中");
+                }
+            });
+            saveReply.setSingleLine(true);
+            saveReply.setTextSize(12);
+            saveReply.setPadding(0, 0, 0, 0);
+            android.widget.LinearLayout.LayoutParams saveLp = new android.widget.LinearLayout.LayoutParams(saveWidth, removeSize);
+            saveLp.setMargins(0, 0, gap, 0);
+            saveReply.setLayoutParams(saveLp);
+
             android.widget.Button remove = ImePanels.button(this, row, "×", () -> {
                 clipboardHistory.remove(text); renderClipboard();
             });
             remove.setContentDescription("删除这条记录");
             remove.setLayoutParams(new android.widget.LinearLayout.LayoutParams(removeSize, removeSize));
         }
+        ImePanels.recolor(clipboardBody, KeyboardTheme.load(this));
+    }
+
+    private void renderQuickReplies() {
+        if (quickReplyBody == null) return;
+        quickReplyBody.removeAllViews();
+        if (quickReplyStore == null) {
+            quickReplyStore = new QuickReplyStore(getFilesDir());
+            quickReplyStore.load();
+        }
+        android.widget.TextView hint = ImePanels.text(this, quickReplyBody, "点按快速上屏 · 支持新增、编辑与置顶");
+        hint.setTextSize(13);
+        android.widget.LinearLayout actions = ImePanels.row(this, quickReplyBody);
+        android.widget.LinearLayout.LayoutParams actionsLp = new android.widget.LinearLayout.LayoutParams(-1, -2);
+        actionsLp.setMargins(0, 0, 0, ImePanels.dp(this, 6));
+        actions.setLayoutParams(actionsLp);
+        ImePanels.button(this, actions, "+ 新建短句", () -> launchQuickReplyEditor(null));
+        List<String> recentClips = (secureField || clipboardHistory == null)
+                ? Collections.<String>emptyList() : clipboardHistory.entries();
+        android.widget.Button addClip = styleCompactActionBtn(ImePanels.button(this, actions, "+ 存最新剪贴板", () -> {
+            if (recentClips.isEmpty()) return;
+            if (quickReplyStore.add(recentClips.get(0)) != null) {
+                showPasteHubFeedback("✓ 已添加至快捷回复");
+                renderClipboard();
+                renderQuickReplies();
+            } else {
+                showPasteHubFeedback("该短句已在快捷回复中");
+            }
+        }));
+        addClip.setEnabled(!recentClips.isEmpty());
+
+        List<QuickReplyStore.Entry> entries = quickReplyStore.entries();
+        if (entries.isEmpty()) {
+            ImePanels.text(this, quickReplyBody, "暂无快捷回复短句，点击「+ 新建短句」自定义添加。");
+            ImePanels.recolor(quickReplyBody, KeyboardTheme.load(this));
+            return;
+        }
+        int padH = ImePanels.dp(this, 12), padV = ImePanels.dp(this, 8);
+        int gap = ImePanels.dp(this, 4), rowGap = ImePanels.dp(this, 4);
+        int btnSize = ImePanels.dp(this, 38);
+        for (final QuickReplyStore.Entry item : entries) {
+            android.widget.LinearLayout row = ImePanels.row(this, quickReplyBody);
+            row.setBaselineAligned(false);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            android.widget.LinearLayout.LayoutParams rowLp = new android.widget.LinearLayout.LayoutParams(-1, -2);
+            rowLp.setMargins(0, rowGap, 0, rowGap);
+            row.setLayoutParams(rowLp);
+
+            String preview = item.text.replace('\r', ' ').replace('\n', ' ').trim();
+            if (preview.isEmpty()) preview = item.text;
+            android.widget.Button entry = ImePanels.button(this, row,
+                    (item.pinned ? "★ " : "") + preview, () -> commitQuickReply(item.text));
+            entry.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
+            entry.setPadding(padH, padV, padH, padV);
+            entry.setMaxLines(2);
+            entry.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            entry.setLineSpacing(ImePanels.dp(this, 2), 1.0f);
+            entry.setIncludeFontPadding(false);
+            android.widget.LinearLayout.LayoutParams entryLp = new android.widget.LinearLayout.LayoutParams(0, -2, 1);
+            entryLp.setMargins(0, 0, gap, 0);
+            entry.setLayoutParams(entryLp);
+
+            android.widget.Button pin = ImePanels.button(this, row, item.pinned ? "★" : "顶", () -> {
+                quickReplyStore.togglePin(item.id);
+                renderQuickReplies();
+            });
+            pin.setTextSize(13);
+            pin.setPadding(0, 0, 0, 0);
+            android.widget.LinearLayout.LayoutParams pinLp = new android.widget.LinearLayout.LayoutParams(btnSize, btnSize);
+            pinLp.setMargins(0, 0, gap, 0);
+            pin.setLayoutParams(pinLp);
+
+            android.widget.Button edit = ImePanels.button(this, row, "改", () -> launchQuickReplyEditor(item.id));
+            edit.setTextSize(13);
+            edit.setPadding(0, 0, 0, 0);
+            android.widget.LinearLayout.LayoutParams editLp = new android.widget.LinearLayout.LayoutParams(btnSize, btnSize);
+            editLp.setMargins(0, 0, gap, 0);
+            edit.setLayoutParams(editLp);
+
+            android.widget.Button remove = ImePanels.button(this, row, "×", () -> {
+                quickReplyStore.remove(item.id);
+                renderQuickReplies();
+            });
+            remove.setPadding(0, 0, 0, 0);
+            remove.setLayoutParams(new android.widget.LinearLayout.LayoutParams(btnSize, btnSize));
+        }
+        ImePanels.recolor(quickReplyBody, KeyboardTheme.load(this));
+    }
+
+    private void launchQuickReplyEditor(String replyId) {
+        if (!canFinishForEditing()) return;
+        InputConnection connection = getCurrentInputConnection();
+        if (connection != null) commitPending(connection);
+        closePanel();
+        android.content.Intent intent = new android.content.Intent(this, QuickReplyActivity.class);
+        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (replyId != null) intent.putExtra(QuickReplyActivity.EXTRA_REPLY_ID, replyId);
+        startActivity(intent);
+    }
+
+    private void commitQuickReply(String text) {
+        if (text == null || text.isEmpty()) return;
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        if (composing.length() > 0 && candidates.isEmpty()) {
+            android.widget.Toast.makeText(this, "请先完成当前拼音", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        commitPending(ic);
+        undo = null;
+        selectionAnchor = -1;
+        phraseText = phraseKey = "";
+        clearLastCommittedWord();
+        if (ic.commitText(text, 1)) closePanel();
     }
 
     private void pasteHistory(String text) {

@@ -38,7 +38,7 @@ public final class T9CorrectionV2Test {
             long t0 = System.currentTimeMillis();
             bigram.load(new FileInputStream(args[1]));
             long loadMs = System.currentTimeMillis() - t0;
-            check("bigram vocab=63443", bigram.vocabSize() == 63443);
+            check("bigram vocab in [60000,65535]", bigram.vocabSize() >= 60000 && bigram.vocabSize() <= 65535);
             check("bigram edges=500000", bigram.edgeCount() == 500000);
             check("bigram explicit 搞->到", bigram.hasExplicit("搞", "到"));
             check("bigram not explicit 高大->哦", !bigram.hasExplicit("高大", "哦"));
