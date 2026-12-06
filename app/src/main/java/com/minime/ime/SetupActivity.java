@@ -65,7 +65,7 @@ public final class SetupActivity extends Activity {
                 + "2. 点击「选择输入法」，切换到 MiniIME\n"
                 + "3. 在任意输入框里输入拼音，候选栏点选即可上屏\n\n"
                 + "拼音与智能辅助\n\n"
-                + "· 点拼音字母之间移动光标，再点「分词」插入隔音符号\n"
+                + "· 点拼音字母之间移动光标，再点「分词」插入隔音符号；26 键支持首字母简拼/简全混拼、高速颠倒/邻键纠错、lue/nue 兼容、中英免切直出（ok/wifi/pdf 等）、顶排长按输数字、按键预览气泡与顶部「×」一键清空\n"
                 + "· 全拼和九键：回车输入当前拼音，空格选择首个候选词\n"
                 + "· 没有待输入拼音时，回车执行输入框的换行或发送动作\n"
                 + "· 离线下一词联想：中文上屏后自动预测后续短语，支持横向滑动选择与右上角「×」一键清空，继续打拼音即刻让位\n"
@@ -196,7 +196,7 @@ public final class SetupActivity extends Activity {
         shell.addView(titleView);
 
         TextView metaView = new TextView(this);
-        metaView.setText("MiniIME 1.41.1 商用净室版 · Copyright © 2026 tonghuatuo, jiayuan");
+        metaView.setText("MiniIME 1.44.1 商用净室版 · Copyright © 2026 tonghuatuo, jiayuan");
         metaView.setTextColor(muted);
         metaView.setTextSize(11.5f);
         LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(

@@ -36,6 +36,7 @@ public final class UserLexicon {
     private final Map<String, java.util.Set<String>> fullIndex = new HashMap<>();
     private final Map<String, java.util.Set<String>> digitIndex = new HashMap<>();
     private final Map<String, java.util.Set<String>> fuzzyIndex = new HashMap<>();
+    private final Map<String, java.util.Set<String>> initIndex = new HashMap<>();
     // P2: Personal language model (user 2-gram counts: "prev\tcurr" -> count)
     private final Map<String, Integer> userBigrams = new HashMap<>();
     // P2: Personal touch offset model [orientation: 0=portrait,1=landscape][digit 0..9]
@@ -74,7 +75,7 @@ public final class UserLexicon {
         charFromWords.clear();
         readings.clear();
         selections.clear();
-        fullIndex.clear(); digitIndex.clear(); fuzzyIndex.clear();
+        fullIndex.clear(); digitIndex.clear(); fuzzyIndex.clear(); initIndex.clear();
         dictRevision++;
         sequence = 0;
         dirty = false;
@@ -544,7 +545,8 @@ public final class UserLexicon {
     public synchronized java.util.List<Dict.Entry> exact(String input, int mode) {
         java.util.List<Dict.Entry> result = new java.util.ArrayList<>();
         Map<String, java.util.Set<String>> lookup = mode == Dict.MODE_T9 ? digitIndex
-                : mode == Dict.MODE_FUZZY ? fuzzyIndex : fullIndex;
+                : mode == Dict.MODE_FUZZY ? fuzzyIndex
+                : mode == Dict.MODE_INITIALS ? initIndex : fullIndex;
         java.util.Set<String> matches = lookup.get(input);
         if (matches == null) return result;
         for (String word : matches) result.add(new Dict.Entry(word, readings.get(word), 64));
@@ -558,10 +560,39 @@ public final class UserLexicon {
         return result;
     }
 
+    /** Recall learned words matching a mixed full+initial token sequence (e.g. ["z","m","ban"]). */
+    public synchronized java.util.List<Dict.Entry> matchMixed(java.util.List<String> tokens) {
+        java.util.List<Dict.Entry> result = new java.util.ArrayList<>();
+        if (tokens == null || tokens.isEmpty()) return result;
+        StringBuilder sb = new StringBuilder(tokens.size());
+        for (String t : tokens) {
+            if (t == null || t.isEmpty()) return result;
+            sb.append(t.charAt(0));
+        }
+        java.util.Set<String> matches = initIndex.get(sb.toString());
+        if (matches == null) return result;
+        for (String word : matches) {
+            String key = readings.get(word);
+            if (key == null) continue;
+            byte[] kb = key.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            if (Syllables.matchesTokens(kb, 0, kb.length, tokens)) {
+                result.add(new Dict.Entry(word, key, 64));
+            }
+        }
+        java.util.Collections.sort(result, (a, b) -> {
+            int d = Long.compare(selection(b.word), selection(a.word));
+            if (d == 0) d = Integer.compare(count(b.word), count(a.word));
+            return d == 0 ? a.word.compareTo(b.word) : d;
+        });
+        return result;
+    }
+
     private void index(String word, String key, boolean add) {
         changeIndex(fullIndex, key, word, add);
         changeIndex(digitIndex, Dict.digitsOf(key), word, add);
         changeIndex(fuzzyIndex, Dict.fuzzyKey(key), word, add);
+        String init = Syllables.initialsOf(key, word.codePointCount(0, word.length()));
+        if (!init.isEmpty()) changeIndex(initIndex, init, word, add);
     }
 
     private static void changeIndex(Map<String, java.util.Set<String>> map,
@@ -600,7 +631,7 @@ public final class UserLexicon {
             charFromWords.clear();
             readings.clear();
             selections.clear();
-            fullIndex.clear(); digitIndex.clear(); fuzzyIndex.clear();
+            fullIndex.clear(); digitIndex.clear(); fuzzyIndex.clear(); initIndex.clear();
             clearProfileMemory();
             sequence = 0;
             dirty = true;

@@ -46,6 +46,9 @@ final class ImePanels {
         r.setOrientation(LinearLayout.HORIZONTAL); parent.addView(r); return r;
     }
     static View wrap(Context c, String title, LinearLayout content, Runnable back) {
+        return wrap(c, title, content, back, null);
+    }
+    static View wrap(Context c, String title, LinearLayout content, Runnable back, View headerExtra) {
         LinearLayout root = column(c);
         root.setBackgroundColor(KeyboardTheme.load(c).background);
         LinearLayout header = row(c, root);
@@ -58,14 +61,26 @@ final class ImePanels {
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(c, 40));
         retLp.setMargins(0, dp(c, 2), dp(c, 4), dp(c, 2));
         returnButton.setLayoutParams(retLp);
-        TextView heading = text(c, header, title);
-        heading.setTextSize(14);
-        heading.setSingleLine(true);
-        heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        heading.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.END);
-        heading.setTypeface(null, android.graphics.Typeface.BOLD);
-        heading.setPadding(dp(c, 4), 0, dp(c, 6), 0);
-        heading.setLayoutParams(new LinearLayout.LayoutParams(0, dp(c, 42), 1f));
+        if (headerExtra != null) {
+            LinearLayout.LayoutParams extraLp = new LinearLayout.LayoutParams(0, dp(c, 40), 1f);
+            extraLp.setMargins(dp(c, 4), dp(c, 2), dp(c, 4), dp(c, 2));
+            header.addView(headerExtra, extraLp);
+        }
+        if (title != null && !title.isEmpty()) {
+            TextView heading = text(c, header, title);
+            heading.setTextSize(14);
+            heading.setSingleLine(true);
+            heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            heading.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.END);
+            heading.setTypeface(null, android.graphics.Typeface.BOLD);
+            heading.setPadding(dp(c, 4), 0, dp(c, 6), 0);
+            heading.setLayoutParams(new LinearLayout.LayoutParams(
+                    headerExtra != null ? LinearLayout.LayoutParams.WRAP_CONTENT : 0,
+                    dp(c, 42), headerExtra != null ? 0f : 1f));
+        } else if (headerExtra == null) {
+            View spacer = new View(c);
+            header.addView(spacer, new LinearLayout.LayoutParams(0, dp(c, 40), 1f));
+        }
         if (c instanceof ImeService) {
             Button hide = button(c, header, "↓", () -> ((ImeService)c).onHideKeyboard());
             hide.setTextSize(21); hide.setContentDescription("隐藏键盘");
@@ -90,7 +105,9 @@ final class ImePanels {
         b.setPadding(dp(b.getContext(), 8), dp(b.getContext(), 4), dp(b.getContext(), 8), dp(b.getContext(), 4));
     }
     static void recolor(View root, KeyboardTheme t) {
-        if (root instanceof Button) styleButton((Button)root, t);
+        if (root instanceof CursorPadView) ((CursorPadView)root).setTheme(t);
+        else if (root instanceof AnimatedSwitchView) ((AnimatedSwitchView)root).setTheme(t);
+        else if (root instanceof Button) styleButton((Button)root, t);
         else if (root instanceof TextView) ((TextView)root).setTextColor(t.text());
         if (root instanceof SeekBar) {
             ((SeekBar)root).setProgressTintList(android.content.res.ColorStateList.valueOf(t.accent));
@@ -104,7 +121,8 @@ final class ImePanels {
     static View settings(Context c, KeyboardTheme theme, Runnable apply, Runnable back,
                          Runnable clear, Runnable editing, Runnable chooseBackground,
                          Runnable reloadBackground, Runnable onAiRerankChanged,
-                         Runnable onFrequentHintChanged, Runnable onKeepScreenOnChanged) {
+                         Runnable onFrequentHintChanged, Runnable onKeepScreenOnChanged,
+                         Runnable onSelectOnMoveChanged) {
         LinearLayout body = column(c);
         body.setPadding(0, 0, 0, 0);
         final View[] root = {null};
@@ -134,41 +152,82 @@ final class ImePanels {
                 tabStyle.run();
             });
         }
-        Button haptic = button(c, experience, prefs.getBoolean("haptic", false) ? "触感 · 已开启" : "触感 · 已关闭", () -> {});
-        haptic.setOnClickListener(v -> {
-            boolean enabled = !prefs.getBoolean("haptic", false);
-            prefs.edit().putBoolean("haptic", enabled).apply();
-            haptic.setText(enabled ? "触感 · 已开启" : "触感 · 已关闭");
-            if (enabled) haptic.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+        android.widget.FrameLayout overlayHost = new android.widget.FrameLayout(c);
+        final java.util.List<Runnable> experienceRecolor = new java.util.ArrayList<>();
+        final Runnable[] syncRef = {null};
+        final FeatureInfoOpener openInfo = (title, desc, checked) ->
+                showFeatureInfoOverlay(c, overlayHost, theme, title, desc, checked);
+
+        // Group 1: Smart input toggles
+        LinearLayout smartCard = addSectionCard(c, experience, "智能输入", theme, experienceRecolor);
+        addSwitchRow(c, smartCard, "本地 AI 重排",
+                "使用设备本地 4M 神经网络模型，结合已上屏上下文自动优化长句与同音候选词排序。全程离线运行，不联网也不上传任何输入内容。",
+                prefs.getBoolean("ai_rerank", true),
+                () -> prefs.getBoolean("ai_rerank", true),
+                enabled -> {
+                    prefs.edit().putBoolean("ai_rerank", enabled).apply();
+                    if (onAiRerankChanged != null) onAiRerankChanged.run();
+                },
+                theme, experienceRecolor, openInfo, false);
+        addSwitchRow(c, smartCard, "自用高频词辅助提醒",
+                "展开候选页翻找生僻字/常用词后，若折返到个人高频字词所在页，会轻闪一次低开销呼吸灯提醒，帮助快速定位常用字词。",
+                prefs.getBoolean("frequent_hint_pulse", true),
+                () -> prefs.getBoolean("frequent_hint_pulse", true),
+                enabled -> {
+                    prefs.edit().putBoolean("frequent_hint_pulse", enabled).apply();
+                    if (onFrequentHintChanged != null) onFrequentHintChanged.run();
+                },
+                theme, experienceRecolor, openInfo, true);
+        addSwitchRow(c, smartCard, "光标移动时选字",
+                "开启后，在剪贴板遥控圆盘点按上下左右、拖动摇杆或跳段首/段尾时，将从当前光标位置向移动方向逐字选中文本；关闭时仅移动光标不选字。",
+                prefs.getBoolean("select_on_move", false),
+                () -> prefs.getBoolean("select_on_move", false),
+                enabled -> {
+                    prefs.edit().putBoolean("select_on_move", enabled).apply();
+                    if (onSelectOnMoveChanged != null) onSelectOnMoveChanged.run();
+                },
+                theme, experienceRecolor, openInfo, true);
+
+        // Group 2: Interaction & display toggles
+        LinearLayout uiCard = addSectionCard(c, experience, "交互与显示", theme, experienceRecolor);
+        addSwitchRow(c, uiCard, "按键触感反馈",
+                "按下键盘按键或操作遥控圆盘时触发轻微震动反馈，增强打字手感；关闭后完全静音无震动。",
+                prefs.getBoolean("haptic", false),
+                () -> prefs.getBoolean("haptic", false),
+                enabled -> prefs.edit().putBoolean("haptic", enabled).apply(),
+                theme, experienceRecolor, openInfo, false);
+        final AnimatedSwitchView[] nightSwitch = {null};
+        nightSwitch[0] = addSwitchRow(c, uiCard, "夜间模式",
+                "切换深色护眼键盘配色，适合暗光或夜间长时间打字；关闭后恢复清爽浅色配色。",
+                theme.night,
+                () -> theme.night,
+                enabled -> {
+                    theme.setNight(enabled);
+                    if (syncRef[0] != null) syncRef[0].run();
+                },
+                theme, experienceRecolor, openInfo, true);
+        addSwitchRow(c, uiCard, "唤起时屏幕常亮",
+                "开启后，键盘处于弹出输入状态时保持屏幕常亮不自动熄灭；关闭后恢复跟随手机系统自身的暗屏与息屏策略。",
+                prefs.getBoolean("keep_screen_on", true),
+                () -> prefs.getBoolean("keep_screen_on", true),
+                enabled -> {
+                    prefs.edit().putBoolean("keep_screen_on", enabled).apply();
+                    if (onKeepScreenOnChanged != null) onKeepScreenOnChanged.run();
+                },
+                theme, experienceRecolor, openInfo, true);
+
+        // Group 3: Compact tools row (2 side-by-side actions)
+        TextView toolsLabel = text(c, experience, "工具与维护");
+        toolsLabel.setTextSize(11.5f);
+        toolsLabel.setTypeface(null, android.graphics.Typeface.BOLD);
+        toolsLabel.setPadding(dp(c, 4), dp(c, 8), dp(c, 4), dp(c, 3));
+        experienceRecolor.add(() -> toolsLabel.setTextColor(theme.muted()));
+        LinearLayout expTools = row(c, experience);
+        button(c, expTools, "文本编辑  ›", editing);
+        Button clearButton = button(c, expTools, "清除学习词库", clear);
+        clearButton.setOnClickListener(v -> {
+            clear.run(); clearButton.setText("✓ 词库已清除");
         });
-        Button night = button(c, experience, theme.night ? "夜间模式 · 已开启" : "夜间模式 · 已关闭", () -> {});
-        Button aiRerank = button(c, experience,
-                prefs.getBoolean("ai_rerank", true) ? "本地 AI 重排 · 已开启" : "本地 AI 重排 · 已关闭", () -> {});
-        aiRerank.setOnClickListener(v -> {
-            boolean enabled = !prefs.getBoolean("ai_rerank", true);
-            prefs.edit().putBoolean("ai_rerank", enabled).apply();
-            aiRerank.setText(enabled ? "本地 AI 重排 · 已开启" : "本地 AI 重排 · 已关闭");
-            if (onAiRerankChanged != null) onAiRerankChanged.run();
-        });
-        Button freqHint = button(c, experience,
-                prefs.getBoolean("frequent_hint_pulse", true)
-                        ? "自用高频词辅助提醒 · 已开启" : "自用高频词辅助提醒 · 已关闭", () -> {});
-        freqHint.setOnClickListener(v -> {
-            boolean enabled = !prefs.getBoolean("frequent_hint_pulse", true);
-            prefs.edit().putBoolean("frequent_hint_pulse", enabled).apply();
-            freqHint.setText(enabled ? "自用高频词辅助提醒 · 已开启" : "自用高频词辅助提醒 · 已关闭");
-            if (onFrequentHintChanged != null) onFrequentHintChanged.run();
-        });
-        Button keepScreenOn = button(c, experience,
-                prefs.getBoolean("keep_screen_on", true)
-                        ? "唤起时屏幕常亮 · 已开启" : "唤起时屏幕常亮 · 已关闭", () -> {});
-        keepScreenOn.setOnClickListener(v -> {
-            boolean enabled = !prefs.getBoolean("keep_screen_on", true);
-            prefs.edit().putBoolean("keep_screen_on", enabled).apply();
-            keepScreenOn.setText(enabled ? "唤起时屏幕常亮 · 已开启" : "唤起时屏幕常亮 · 已关闭");
-            if (onKeepScreenOnChanged != null) onKeepScreenOnChanged.run();
-        });
-        button(c, experience, "文本编辑  ›", editing);
         TextView preview = text(c, appearance, "你好     世界     空格");
         preview.setTextSize(17); preview.setSingleLine(true);
         preview.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -178,7 +237,8 @@ final class ImePanels {
             if (root[0] != null) {
                 root[0].setBackgroundColor(theme.background); recolor(root[0], theme);
             }
-            night.setText(theme.night ? "夜间模式 · 已开启" : "夜间模式 · 已关闭");
+            if (nightSwitch[0] != null) nightSwitch[0].setChecked(theme.night, false);
+            for (Runnable r : experienceRecolor) r.run();
             GradientDrawable bg = new GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
                     new int[]{theme.glass ? KeyboardTheme.blend(theme.background, Color.WHITE, theme.night ? .06f : .28f)
@@ -208,7 +268,7 @@ final class ImePanels {
             }
             syncing[0] = false; refresh.run();
         };
-        night.setOnClickListener(v -> { theme.setNight(!theme.night); sync.run(); });
+        syncRef[0] = sync;
         for (int i = 0; i < names.length; i++) {
             final int index = i;
             button(c, presets, names[i], () -> {
@@ -298,15 +358,234 @@ final class ImePanels {
             new android.util.AtomicFile(KeyboardBackground.file(c)).delete();
             reloadBackground.run(); imageNote.setText("已恢复主题底色");
         });
-        Button clearButton = button(c, experience, "清除学习词库", clear);
-        clearButton.setOnClickListener(v -> {
-            clear.run(); clearButton.setText("学习词库已清除");
-        });
         spaceSettings(body);
-        root[0] = wrap(c, "键盘设置", body, back);
+        View wrapped = wrap(c, "键盘设置", body, back);
+        root[0] = wrapped;
+        overlayHost.addView(wrapped, new android.widget.FrameLayout.LayoutParams(-1, -1));
         sync.run();
         updateSkinLabels.run();
-        return root[0];
+        return overlayHost;
+    }
+
+    private interface BooleanSupplier {
+        boolean get();
+    }
+
+    private interface FeatureInfoOpener {
+        void open(String title, String description, boolean currentlyEnabled);
+    }
+
+    private static LinearLayout addSectionCard(Context c, LinearLayout parent, String heading,
+                                               KeyboardTheme theme, java.util.List<Runnable> recolorHooks) {
+        TextView lbl = text(c, parent, heading);
+        lbl.setTextSize(11.5f);
+        lbl.setTypeface(null, android.graphics.Typeface.BOLD);
+        lbl.setPadding(dp(c, 4), dp(c, 6), dp(c, 4), dp(c, 3));
+
+        LinearLayout card = new LinearLayout(c);
+        card.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, dp(c, 1), 0, dp(c, 4));
+        parent.addView(card, lp);
+
+        Runnable styleCard = () -> {
+            lbl.setTextColor(theme.muted());
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(theme.surface());
+            bg.setCornerRadius(dp(c, 10));
+            bg.setStroke(dp(c, 1), KeyboardTheme.blend(theme.background, theme.accent, 0.16f));
+            card.setBackground(bg);
+        };
+        styleCard.run();
+        recolorHooks.add(styleCard);
+        return card;
+    }
+
+    private static AnimatedSwitchView addSwitchRow(Context c, LinearLayout card,
+                                                   String title, String description,
+                                                   boolean initialChecked,
+                                                   BooleanSupplier stateSupplier,
+                                                   AnimatedSwitchView.OnCheckedChangeListener onToggle,
+                                                   KeyboardTheme theme,
+                                                   java.util.List<Runnable> recolorHooks,
+                                                   FeatureInfoOpener infoOpener,
+                                                   boolean addTopDivider) {
+        if (addTopDivider) {
+            View div = new View(c);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, dp(c, 1));
+            dlp.setMargins(dp(c, 12), 0, dp(c, 12), 0);
+            card.addView(div, dlp);
+            recolorHooks.add(() -> div.setBackgroundColor(KeyboardTheme.blend(theme.surface(), theme.text(), 0.08f)));
+            div.setBackgroundColor(KeyboardTheme.blend(theme.surface(), theme.text(), 0.08f));
+        }
+
+        LinearLayout row = new LinearLayout(c);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(c, 12), dp(c, 5), dp(c, 6), dp(c, 5));
+        card.addView(row, new LinearLayout.LayoutParams(-1, dp(c, 42)));
+
+        TextView titleView = new TextView(c);
+        titleView.setText(title);
+        titleView.setTextSize(13.5f);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleView.setTextColor(theme.text());
+        row.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView stateBadge = new TextView(c);
+        stateBadge.setTextSize(11.5f);
+        stateBadge.setSingleLine(true);
+        stateBadge.setPadding(dp(c, 4), 0, dp(c, 6), 0);
+        row.addView(stateBadge, new LinearLayout.LayoutParams(-2, -2));
+
+        final Runnable updateStateBadge = () -> {
+            boolean on = stateSupplier.get();
+            stateBadge.setText(on ? "已开" : "已关");
+            stateBadge.setTextColor(on ? theme.accent : theme.muted());
+            stateBadge.setTypeface(null, on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+        };
+
+        AnimatedSwitchView toggle = new AnimatedSwitchView(c, theme, initialChecked, checked -> {
+            onToggle.onCheckedChanged(checked);
+            updateStateBadge.run();
+        });
+        toggle.setContentDescription(title);
+        row.addView(toggle, new LinearLayout.LayoutParams(dp(c, 44), dp(c, 25)));
+
+        // Tapping the feature name also toggles the switch naturally
+        titleView.setOnClickListener(v -> toggle.toggle());
+        stateBadge.setOnClickListener(v -> toggle.toggle());
+
+        // Small refined clickable "!" info button with generous touch hit-area (30x36dp)
+        android.widget.FrameLayout infoHit = new android.widget.FrameLayout(c);
+        infoHit.setClickable(true);
+        infoHit.setContentDescription(title + "说明");
+        LinearLayout.LayoutParams hitLp = new LinearLayout.LayoutParams(dp(c, 30), dp(c, 36));
+        hitLp.setMargins(dp(c, 2), 0, 0, 0);
+        row.addView(infoHit, hitLp);
+
+        TextView infoIcon = new TextView(c);
+        infoIcon.setText("!");
+        infoIcon.setTextSize(10.5f);
+        infoIcon.setTypeface(null, android.graphics.Typeface.BOLD);
+        infoIcon.setGravity(android.view.Gravity.CENTER);
+        android.widget.FrameLayout.LayoutParams iconLp = new android.widget.FrameLayout.LayoutParams(
+                dp(c, 17), dp(c, 17), android.view.Gravity.CENTER);
+        infoHit.addView(infoIcon, iconLp);
+
+        Runnable styleInfo = () -> {
+            titleView.setTextColor(theme.text());
+            updateStateBadge.run();
+            toggle.setTheme(theme);
+            GradientDrawable badge = new GradientDrawable();
+            badge.setShape(GradientDrawable.OVAL);
+            badge.setColor(Color.TRANSPARENT);
+            badge.setStroke(dp(c, 1), KeyboardTheme.blend(theme.surface(), theme.muted(), 0.72f));
+            infoIcon.setBackground(badge);
+            infoIcon.setTextColor(theme.muted());
+        };
+        styleInfo.run();
+        recolorHooks.add(styleInfo);
+
+        infoHit.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            infoOpener.open(title, description, stateSupplier.get());
+        });
+        return toggle;
+    }
+
+    /**
+     * In-panel modal card explaining a toggle feature and explicitly restating its live
+     * ON/OFF status at the bottom of the popup (avoids focus-stealing IME window dialogs).
+     */
+    private static void showFeatureInfoOverlay(Context c, android.widget.FrameLayout host,
+                                               KeyboardTheme theme, String title,
+                                               String description, boolean currentlyEnabled) {
+        final String tag = "feature_info_overlay";
+        View existing = host.findViewWithTag(tag);
+        if (existing != null) host.removeView(existing);
+
+        android.widget.FrameLayout scrim = new android.widget.FrameLayout(c);
+        scrim.setTag(tag);
+        scrim.setBackgroundColor(0x99000000);
+        scrim.setClickable(true);
+        scrim.setOnClickListener(v -> host.removeView(scrim));
+
+        LinearLayout card = new LinearLayout(c);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(c, 16), dp(c, 14), dp(c, 16), dp(c, 12));
+        card.setClickable(true); // swallow clicks inside card
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(theme.surface());
+        cardBg.setCornerRadius(dp(c, 14));
+        cardBg.setStroke(dp(c, 1), KeyboardTheme.blend(theme.background, theme.accent, 0.32f));
+        card.setBackground(cardBg);
+
+        LinearLayout header = new LinearLayout(c);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        card.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView titleView = new TextView(c);
+        titleView.setText(title);
+        titleView.setTextSize(15f);
+        titleView.setTypeface(null, android.graphics.Typeface.BOLD);
+        titleView.setTextColor(theme.text());
+        header.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView closeX = new TextView(c);
+        closeX.setText("×");
+        closeX.setTextSize(18f);
+        closeX.setTextColor(theme.muted());
+        closeX.setPadding(dp(c, 8), 0, dp(c, 2), 0);
+        closeX.setOnClickListener(v -> host.removeView(scrim));
+        header.addView(closeX, new LinearLayout.LayoutParams(-2, -2));
+
+        TextView descView = new TextView(c);
+        descView.setText(description);
+        descView.setTextSize(13f);
+        descView.setLineSpacing(0f, 1.32f);
+        descView.setTextColor(KeyboardTheme.blend(theme.text(), theme.muted(), 0.25f));
+        descView.setPadding(0, dp(c, 8), 0, dp(c, 10));
+        card.addView(descView, new LinearLayout.LayoutParams(-1, -2));
+
+        // Bottom live-status pill + dismiss button
+        LinearLayout footer = new LinearLayout(c);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        GradientDrawable statusBg = new GradientDrawable();
+        statusBg.setColor(currentlyEnabled
+                ? KeyboardTheme.blend(theme.surface(), theme.accent, 0.16f)
+                : KeyboardTheme.blend(theme.surface(), theme.text(), 0.06f));
+        statusBg.setCornerRadius(dp(c, 9));
+        footer.setBackground(statusBg);
+        footer.setPadding(dp(c, 10), dp(c, 7), dp(c, 10), dp(c, 7));
+        card.addView(footer, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView statusText = new TextView(c);
+        statusText.setText(currentlyEnabled ? "● 当前状态：已开启" : "○ 当前状态：已关闭");
+        statusText.setTextSize(12.5f);
+        statusText.setTypeface(null, android.graphics.Typeface.BOLD);
+        statusText.setTextColor(currentlyEnabled ? theme.accent : theme.muted());
+        footer.addView(statusText, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView okBtn = new TextView(c);
+        okBtn.setText("知道了");
+        okBtn.setTextSize(12.5f);
+        okBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+        okBtn.setTextColor(theme.accent);
+        okBtn.setPadding(dp(c, 10), dp(c, 3), dp(c, 4), dp(c, 3));
+        okBtn.setOnClickListener(v -> host.removeView(scrim));
+        footer.addView(okBtn, new LinearLayout.LayoutParams(-2, -2));
+
+        android.widget.FrameLayout.LayoutParams cardLp = new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.CENTER);
+        cardLp.setMargins(dp(c, 22), dp(c, 12), dp(c, 22), dp(c, 12));
+        scrim.addView(card, cardLp);
+        host.addView(scrim, new android.widget.FrameLayout.LayoutParams(-1, -1));
     }
 
     private static void spaceSettings(View view) {

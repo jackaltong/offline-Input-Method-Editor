@@ -18,6 +18,24 @@ public final class CompletionLexiconTest {
         check(en.english("zzqxy", 40).equals(Arrays.asList("zzqxy")), "raw fallback");
         check(en.english("hello", 40).get(0).equals("hello"), "raw first");
         check(en.english("", 40).isEmpty(), "empty prefix");
+
+        // v1.41.2: English prefix extraction must suppress email/domain/URL/identifier tokens
+        check(CompletionLexicon.extractEnglishPrefix("@qq").isEmpty(), "suppress @qq");
+        check(CompletionLexicon.extractEnglishPrefix("user@qq").isEmpty(), "suppress user@qq");
+        check(CompletionLexicon.extractEnglishPrefix("user@qq.com").isEmpty(), "suppress .com");
+        check(CompletionLexicon.extractEnglishPrefix(".com").isEmpty(), "suppress leading .com");
+        check(CompletionLexicon.extractEnglishPrefix("www.google").isEmpty(), "suppress domain");
+        check(CompletionLexicon.extractEnglishPrefix("https://api").isEmpty(), "suppress URL path");
+        check(CompletionLexicon.extractEnglishPrefix("user_name").isEmpty(), "suppress snake_case");
+        check(CompletionLexicon.extractEnglishPrefix("my-branch").isEmpty(), "suppress kebab-case");
+        check(CompletionLexicon.extractEnglishPrefix("v2beta").isEmpty(), "suppress digit-prefixed");
+        check(CompletionLexicon.extractEnglishPrefix("tag#dev").isEmpty(), "suppress hashtag");
+        check("hel".equals(CompletionLexicon.extractEnglishPrefix("hel")), "plain prefix");
+        check("wor".equals(CompletionLexicon.extractEnglishPrefix("hello wor")), "after space");
+        check("Hello".equals(CompletionLexicon.extractEnglishPrefix("(Hello")), "after open paren");
+        check("test".equals(CompletionLexicon.extractEnglishPrefix("中文test")), "after Han char");
+        check(CompletionLexicon.extractEnglishPrefix("hello ").isEmpty(), "after trailing space");
+        check(CompletionLexicon.extractEnglishPrefix("").isEmpty(), "empty text");
         int checked = 0;
         for (String line : Files.readAllLines(Paths.get(args[1]))) {
             if (line.startsWith("#")) continue;

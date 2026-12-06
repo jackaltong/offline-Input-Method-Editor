@@ -107,4 +107,108 @@ public final class CompletionLexicon {
         }
         return result;
     }
+
+    public static final class InlineEnglish {
+        public final List<String> words;
+        public final boolean promoteFirst;
+        InlineEnglish(List<String> words, boolean promoteFirst) {
+            this.words = words;
+            this.promoteFirst = promoteFirst;
+        }
+    }
+
+    private static final Map<String, String> TECH_TOKENS = new HashMap<>();
+    static {
+        String[][] pairs = {
+                {"ok", "OK"}, {"wifi", "WiFi"}, {"ppt", "PPT"}, {"pdf", "PDF"},
+                {"iphone", "iPhone"}, {"ipad", "iPad"}, {"ios", "iOS"}, {"macos", "macOS"},
+                {"github", "GitHub"}, {"wechat", "WeChat"}, {"alipay", "Alipay"}, {"tiktok", "TikTok"},
+                {"excel", "Excel"}, {"word", "Word"}, {"android", "Android"},
+                {"java", "Java"}, {"python", "Python"}, {"api", "API"}, {"sdk", "SDK"},
+                {"ui", "UI"}, {"ux", "UX"}, {"vip", "VIP"}, {"usb", "USB"}, {"gps", "GPS"},
+                {"cpu", "CPU"}, {"gpu", "GPU"}, {"url", "URL"}, {"html", "HTML"},
+                {"css", "CSS"}, {"sql", "SQL"}, {"json", "JSON"}, {"qq", "QQ"}, {"vs", "VS"}
+        };
+        for (String[] p : pairs) TECH_TOKENS.put(p[0], p[1]);
+    }
+
+    /**
+     * Inline English candidates for 26-key Chinese mode so everyday words like ok, wifi,
+     * app, excel, hello, pdf, ppt can be tapped directly without switching keyboards,
+     * while never hijacking clean Chinese full-pinyin or single-word jianpin matches.
+     */
+    public InlineEnglish inlineEnglishForChinese(String raw, boolean cleanChineseMatch,
+                                                 boolean topSingleChineseWord, boolean chineseEmpty) {
+        if (raw == null || raw.length() < 2) {
+            return new InlineEnglish(Collections.<String>emptyList(), false);
+        }
+        String lower = raw.toLowerCase(Locale.ROOT);
+        for (int i = 0; i < lower.length(); i++) {
+            char c = lower.charAt(i);
+            if (c < 'a' || c > 'z') {
+                return new InlineEnglish(Collections.<String>emptyList(), false);
+            }
+        }
+        String tech = TECH_TOKENS.get(lower);
+        List<Entry> exactEn = exact(lower, false);
+        boolean isExact = tech != null || !exactEn.isEmpty();
+        if (!isExact && cleanChineseMatch) {
+            return new InlineEnglish(Collections.<String>emptyList(), false);
+        }
+        if (cleanChineseMatch && lower.length() < 3) {
+            // Keep 2-letter valid pinyin syllables (me/he/ai/an/ni/wo) pure Chinese.
+            return new InlineEnglish(Collections.<String>emptyList(), false);
+        }
+        List<String> out = new ArrayList<>();
+        if (tech != null) {
+            out.add(tech);
+            if (!tech.equals(lower)) out.add(lower);
+        } else if (!exactEn.isEmpty()) {
+            out.add(exactEn.get(0).word);
+        }
+        if (!cleanChineseMatch && lower.length() >= 4) {
+            for (Entry e : matches(lower, false, 3)) {
+                if (!out.contains(e.word)) out.add(e.word);
+                if (out.size() >= 3) break;
+            }
+        }
+        if (out.isEmpty() && chineseEmpty) {
+            out.add(lower);
+        }
+        boolean promoteFirst = !cleanChineseMatch && (tech != null || (isExact && (chineseEmpty || !topSingleChineseWord)));
+        return new InlineEnglish(out, promoteFirst);
+    }
+
+    /**
+     * Extracts the active English word prefix immediately before the cursor from
+     * already-committed editor text, returning empty for email/URL/domain/code
+     * identifier tokens (e.g. "@qq", ".com", "https://api", "user_name", "a1b").
+     */
+    public static String extractEnglishPrefix(CharSequence textBeforeCursor) {
+        if (textBeforeCursor == null || textBeforeCursor.length() == 0) return "";
+        int end = textBeforeCursor.length();
+        int start = end;
+        while (start > 0 && end - start < 40) {
+            char c = textBeforeCursor.charAt(start - 1);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+                start--;
+            } else {
+                break;
+            }
+        }
+        if (start == end) return "";
+        if (start > 0) {
+            char prev = textBeforeCursor.charAt(start - 1);
+            // Suppress English word completions inside emails, domains, URLs, paths,
+            // snake_case/kebab-case identifiers, hashtags, and alphanumeric codes.
+            if ((prev >= '0' && prev <= '9')
+                    || prev == '@' || prev == '.' || prev == '/' || prev == '\\'
+                    || prev == '_' || prev == '-' || prev == ':' || prev == '#'
+                    || prev == '%' || prev == '=' || prev == '?' || prev == '&'
+                    || prev == '+' || (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z')) {
+                return "";
+            }
+        }
+        return textBeforeCursor.subSequence(start, end).toString();
+    }
 }

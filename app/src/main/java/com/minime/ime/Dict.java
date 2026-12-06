@@ -25,6 +25,7 @@ public final class Dict {
     public static final int MODE_FULL = 0;
     public static final int MODE_T9 = 1;
     public static final int MODE_FUZZY = 2;
+    public static final int MODE_INITIALS = 3;
 
     public static final class Entry {
         public final String word;
@@ -52,11 +53,15 @@ public final class Dict {
     private int[] sortedFull = new int[0];
     private int[] sortedT9 = new int[0];
     private int[] sortedFuzzy = new int[0];
+    private int[] sortedInit = new int[0];
     private byte[] t9Data = new byte[0];
     private int[] t9Off = new int[1];
     private byte[] fzData = new byte[0];
     private int[] fzOff = new int[1];
+    private byte[] initData = new byte[0];
+    private int[] initOff = new int[1];
     private final boolean[] t9Lengths = new boolean[64];
+    private final boolean[] initLengths = new boolean[32];
 
     public boolean isLoaded() {
         return loaded;
@@ -69,6 +74,11 @@ public final class Dict {
     /** True if the dictionary contains at least one entry with T9/pinyin key length {@code len}. */
     public boolean hasKeyLength(int len) {
         return len > 0 && len < t9Lengths.length && t9Lengths[len];
+    }
+
+    /** True if the dictionary contains at least one entry with {@code len} syllable initials. */
+    public boolean hasInitLength(int len) {
+        return len > 0 && len < initLengths.length && initLengths[len];
     }
 
     /** Loads the asset produced by tools/build_dict.py. */
@@ -89,6 +99,7 @@ public final class Dict {
         sortedFull = sortBy(keyData, keyOff);
         sortedT9 = sortBy(t9Data, t9Off);
         sortedFuzzy = sortBy(fzData, fzOff);
+        sortedInit = sortByWithFreq(initData, initOff, freq);
         loaded = true;
     }
 
@@ -136,21 +147,26 @@ public final class Dict {
 
     }
 
-    /** Builds T9 and fuzzy blobs; sorting starts after temporary buffers expire. */
+    /** Builds T9, fuzzy, and syllable-initial blobs; sorting starts after temporary buffers expire. */
     private void buildAuxIndexes() {
         Arrays.fill(t9Lengths, false);
+        Arrays.fill(initLengths, false);
         byte[] t9d = new byte[keyData.length];
         int[] t9o = new int[size + 1];
         byte[] fzd = new byte[keyData.length];
         int[] fzo = new int[size + 1];
+        byte[] id = new byte[size * 3 + 64];
+        int[] io = new int[size + 1];
         int tp = 0;
         int fp = 0;
+        int ip = 0;
         for (int i = 0; i < size; i++) {
             int off = keyOff[i];
             int len = keyOff[i + 1] - off;
             if (len < t9Lengths.length) t9Lengths[len] = true;
             t9o[i] = tp;
             fzo[i] = fp;
+            io[i] = ip;
             for (int j = 0; j < len; j++) {
                 char c = (char) (keyData[off + j] & 0xFF);
                 t9d[tp++] = (byte) ('0' + digitOf(c));
@@ -162,14 +178,29 @@ public final class Dict {
             }
             System.arraycopy(fb, 0, fzd, fp, fb.length);
             fp += fb.length;
+
+            int wStart = wordOff[i], wEnd = wordOff[i + 1];
+            int charCount = 0;
+            for (int k = wStart; k < wEnd; k++) {
+                if ((wordData[k] & 0xC0) != 0x80) charCount++;
+            }
+            if (ip + 32 > id.length) {
+                id = Arrays.copyOf(id, Math.max(id.length * 2, ip + 64));
+            }
+            int il = Syllables.extractInitials(keyData, off, len, charCount, id, ip);
+            if (il > 0 && il < initLengths.length) initLengths[il] = true;
+            ip += il;
         }
         t9o[size] = tp;
         fzo[size] = fp;
+        io[size] = ip;
         // T9 has exactly one byte per pinyin letter; no compacting copy needed.
         t9Data = t9d;
         t9Off = t9o;
         fzData = Arrays.copyOf(fzd, fp);
         fzOff = fzo;
+        initData = Arrays.copyOf(id, ip);
+        initOff = io;
 
     }
 
@@ -297,16 +328,76 @@ public final class Dict {
         return al - bl;
     }
 
+    private static int[] sortByWithFreq(final byte[] data, final int[] off, final int[] freq) {
+        int n = off.length - 1;
+        int[] idx = new int[n];
+        for (int i = 0; i < n; i++) {
+            idx[i] = i;
+        }
+        quickSortWithFreq(idx, 0, n - 1, data, off, freq);
+        return idx;
+    }
+
+    private static void quickSortWithFreq(int[] a, int lo, int hi, byte[] data, int[] off, int[] freq) {
+        while (lo < hi) {
+            if (hi - lo < 12) {
+                for (int i = lo + 1; i <= hi; i++) {
+                    int v = a[i];
+                    int j = i - 1;
+                    while (j >= lo && compareEntriesWithFreq(data, off, freq, a[j], v) > 0) {
+                        a[j + 1] = a[j];
+                        j--;
+                    }
+                    a[j + 1] = v;
+                }
+                return;
+            }
+            int mid = lo + ((hi - lo) >>> 1);
+            if (compareEntriesWithFreq(data, off, freq, a[mid], a[lo]) < 0) swap(a, mid, lo);
+            if (compareEntriesWithFreq(data, off, freq, a[hi], a[lo]) < 0) swap(a, hi, lo);
+            if (compareEntriesWithFreq(data, off, freq, a[hi], a[mid]) < 0) swap(a, hi, mid);
+            int pivot = a[mid];
+            int i = lo;
+            int j = hi;
+            while (i <= j) {
+                while (compareEntriesWithFreq(data, off, freq, a[i], pivot) < 0) i++;
+                while (compareEntriesWithFreq(data, off, freq, a[j], pivot) > 0) j--;
+                if (i <= j) {
+                    swap(a, i, j);
+                    i++;
+                    j--;
+                }
+            }
+            if (j - lo < hi - i) {
+                quickSortWithFreq(a, lo, j, data, off, freq);
+                lo = i;
+            } else {
+                quickSortWithFreq(a, i, hi, data, off, freq);
+                hi = j;
+            }
+        }
+    }
+
+    private static int compareEntriesWithFreq(byte[] data, int[] off, int[] freq, int a, int b) {
+        int d = compareEntries(data, off, a, b);
+        if (d != 0) return d;
+        d = Integer.compare(freq[b], freq[a]);
+        return d != 0 ? d : Integer.compare(a, b);
+    }
+
     private byte[] blobOf(int mode) {
-        return mode == MODE_T9 ? t9Data : mode == MODE_FUZZY ? fzData : keyData;
+        return mode == MODE_T9 ? t9Data : mode == MODE_FUZZY ? fzData
+                : mode == MODE_INITIALS ? initData : keyData;
     }
 
     private int[] offOf(int mode) {
-        return mode == MODE_T9 ? t9Off : mode == MODE_FUZZY ? fzOff : keyOff;
+        return mode == MODE_T9 ? t9Off : mode == MODE_FUZZY ? fzOff
+                : mode == MODE_INITIALS ? initOff : keyOff;
     }
 
     private int[] indexOf(int mode) {
-        return mode == MODE_T9 ? sortedT9 : mode == MODE_FUZZY ? sortedFuzzy : sortedFull;
+        return mode == MODE_T9 ? sortedT9 : mode == MODE_FUZZY ? sortedFuzzy
+                : mode == MODE_INITIALS ? sortedInit : sortedFull;
     }
 
     private int compareWith(int mode, int entry, String target) {
@@ -386,6 +477,17 @@ public final class Dict {
         if (lo >= size || compareWith(mode, idx[lo], target) != 0) {
             return Collections.emptyList();
         }
+        if (mode == MODE_INITIALS) {
+            // sortedInit is already pre-ordered by (initials ASC, freq DESC), so
+            // taking the first `limit` entries is O(limit) with zero scanning.
+            List<Entry> out = new ArrayList<>(Math.min(limit, 16));
+            for (int i = lo; i < size && out.size() < limit; i++) {
+                int e = idx[i];
+                if (compareWith(MODE_INITIALS, e, target) != 0) break;
+                out.add(new Entry(wordOf(e), keyOf(e), freq[e]));
+            }
+            return out;
+        }
         int[] topIdx = new int[limit];
         long[] topRank = new long[limit];
         int count = 0;
@@ -413,6 +515,47 @@ public final class Dict {
         for (int i = 0; i < count; i++) {
             int e = topIdx[i];
             out.add(new Entry(wordOf(e), keyOf(e), freq[e]));
+        }
+        return out;
+    }
+
+    /**
+     * Top {@code limit} entries whose syllables match {@code tokens} (each token is a
+     * single initial letter, a digraph initial zh/ch/sh, or a complete pinyin syllable).
+     * Uses the frequency-sorted initials index so top hits are found in microseconds.
+     */
+    public List<Entry> matchMixed(List<String> tokens, int limit) {
+        if (size == 0 || limit <= 0 || tokens == null || tokens.isEmpty() || !hasInitLength(tokens.size())) {
+            return Collections.emptyList();
+        }
+        int k = tokens.size();
+        boolean allSingle = true;
+        StringBuilder initSb = new StringBuilder(k);
+        for (int i = 0; i < k; i++) {
+            String t = tokens.get(i);
+            if (t == null || t.isEmpty()) return Collections.emptyList();
+            if (t.length() != 1) allSingle = false;
+            initSb.append(t.charAt(0));
+        }
+        String initKey = initSb.toString();
+        if (allSingle) {
+            return exactTop(initKey, MODE_INITIALS, limit);
+        }
+        int lo = lowerBound(MODE_INITIALS, initKey);
+        if (lo >= size || compareWith(MODE_INITIALS, sortedInit[lo], initKey) != 0) {
+            return Collections.emptyList();
+        }
+        List<Entry> out = new ArrayList<>(Math.min(limit, 16));
+        int scanned = 0;
+        final int maxScan = k <= 2 ? 4096 : 2048;
+        for (int i = lo; i < size && out.size() < limit && scanned < maxScan; i++, scanned++) {
+            int e = sortedInit[i];
+            if (compareWith(MODE_INITIALS, e, initKey) != 0) break;
+            int off = keyOff[e];
+            int len = keyOff[e + 1] - off;
+            if (Syllables.matchesTokens(keyData, off, len, tokens)) {
+                out.add(new Entry(wordOf(e), keyOf(e), freq[e]));
+            }
         }
         return out;
     }

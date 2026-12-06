@@ -1,0 +1,21 @@
+{
+  "version": "1.44.1",
+  "versionCode": 68,
+  "package": "com.minime.ime",
+  "minSdk": 21,
+  "targetSdk": 34,
+  "apk": "MiniIME-1.44.1.apk",
+  "sizeBytes": 13208345,
+  "sha256": "d8816677a66acc8e7d73774d4f145f3a829981af83dafee85f476642b7cf6f26",
+  "releasedAt": "2026-12-06",
+  "signingCertSha256": "a6acb53cecc08fb30b2e64bfb1c85148d6a552724bdcd3968952b28d336c24b0",
+  "notes": "CHANGELOG.md",
+  "noticeNote": "该 APK 构建时打包的 assets/NOTICE.txt 标题仍为 v1.41.2，且未包含应用代码的 Apache-2.0 声明；仓库根目录 NOTICE 为当前有效版本（v1.44.1，含 Apache-2.0 声明），两者第三方数据许可内容一致，以仓库版本为准。",
+  "highlights": [
+    "26 键新增简拼与简全混拼组词、QWERTY 高速拼写纠错与中文态中英免切直出",
+    "新增多步撤销（Ctrl+Z）、光标/选区移动与段落跳转",
+    "设置页动效开关与 26 键底栏保险箱入口",
+    "保留九键 T9、下一词联想、剪贴板双页签、指纹保险箱与三款圣诞动态皮肤",
+    "仅申请 USE_BIOMETRIC 权限，无网络、存储、通讯录权限"
+  ]
+}

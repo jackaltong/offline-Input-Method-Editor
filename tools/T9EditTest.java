@@ -42,7 +42,12 @@ public final class T9EditTest {
             recalled(e, raw.substring(0, i) + raw.charAt(i + 1) + raw.charAt(i) + raw.substring(i + 2));
         check(!e.candidatesT9("626", 12).contains("你好"), "Do not edit very short input");
         check(!e.candidatesT9("622226", 12).contains("你好"), "Do not combine edits");
-        check(!e.candidates("nhao", 12).contains("你好"), "Full-pinyin mode is unchanged");
+        check(e.candidates("nihoa", 12).contains("你好"),
+                "Full-pinyin mode recovers adjacent QWERTY transposition (nihoa -> 你好)");
+        check(!e.candidates("nxzqo", 12).contains("你好"),
+                "Full-pinyin mode rejects unrelated multi-edit garbage");
+        check(e.candidates("nhao", 12).contains("你好"),
+                "Full-pinyin mode supports mixed jianpin+full-pinyin (n+hao -> 你好)");
         check(e.candidates("6426", 12, Dict.MODE_T9, Arrays.asList("ni")).contains("你好"),
                 "Locked prefix preserves locked reading and still recovers unlocked suffix deletion");
         check(!e.candidates("6426", 12, Dict.MODE_T9, Arrays.asList("mi")).contains("你好"),

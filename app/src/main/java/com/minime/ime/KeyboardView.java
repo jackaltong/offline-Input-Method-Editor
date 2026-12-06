@@ -276,6 +276,9 @@ public final class KeyboardView extends View {
     private final RectF hideRect = new RectF();
     private final RectF clearPredRect = new RectF();
     private final RectF segmentRect = new RectF();
+    private final RectF editClearRect = new RectF();
+    private final RectF previewRect = new RectF();
+    private final Paint previewBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF previousRect = new RectF(), nextRect = new RectF();
     private boolean predictionMode;
     private boolean frequentHintEnabled = true;
@@ -298,7 +301,10 @@ public final class KeyboardView extends View {
             feedback();
             if (listener != null) {
                 if (k.type == KEY_SEGMENT) listener.onClearInput();
-                else listener.onDigitLongPress(k.ch);
+                else if (hasStrip()) listener.onDigitLongPress(k.ch);
+                else if (k.sub != null && k.sub.length() == 1 && Character.isDigit(k.sub.charAt(0))) {
+                    listener.onDigitLongPress(k.sub.charAt(0));
+                }
             }
             invalidate();
         }
@@ -438,16 +444,18 @@ public final class KeyboardView extends View {
     }
 
     private void buildQwerty() {
-        for (String s : Q_ROW0) {
-            addKey(KEY_CHAR, s, null, s.charAt(0), 1f);
+        for (int i = 0; i < Q_ROW0.length; i++) {
+            String s = Q_ROW0[i];
+            String digitSub = String.valueOf((i + 1) % 10);
+            addKey(KEY_CHAR, s, digitSub, s.charAt(0), 1f);
         }
         for (String s : Q_ROW1) {
             addKey(KEY_CHAR, s, null, s.charAt(0), 1f);
         }
         addKey(chinese ? KEY_SEGMENT : KEY_SHIFT, chinese ? "分词" : shift == 2 ? "⇪" : "⇧",
-                null, '\0', 1.4f);
+                chinese ? "长按清空" : null, '\0', 1.4f);
         for (String s : new String[]{"z","x","c","v","b","n","m"}) {
-            addKey(KEY_CHAR, s, null, s.charAt(0), 1f);
+            addKey(KEY_CHAR, s, chinese && "v".equals(s) ? "ü" : null, s.charAt(0), 1f);
         }
         addKey(KEY_BACKSPACE, "⌫", null, '\0', 1.4f);
         punctuationRow();
@@ -562,7 +570,7 @@ public final class KeyboardView extends View {
     }
     private float footerTop() { return keyTop() + keyAreaHeight(); }
     private boolean idle() { return composing.isEmpty() && editText.isEmpty() && candidates.isEmpty(); }
-    private float editRight() { return getWidth() - 52 * density; }
+    private float editRight() { return getWidth() - (nineKey ? 52 : 90) * density; }
     private float editCellWidth(int index) {
         int length = editCells.get(index).length();
         // 18dp monospace glyphs advance about 10.8dp. A 12dp cell leaves
@@ -571,7 +579,7 @@ public final class KeyboardView extends View {
     }
     private boolean syllableEnd(int index) {
         if (compositionBreaks.contains(index + 1)) return true;
-        if (!hasStrip() || index >= editCells.size() - 1) return false;
+        if (!hasEditStrip() || index >= editCells.size() - 1) return false;
         int offset = 0;
         for (String s : syllables) {
             offset += s.length();
@@ -922,7 +930,7 @@ public final class KeyboardView extends View {
         if (nineKey) {
             return "九键拼音 · 长按数字键可输入数字";
         }
-        return "全拼输入";
+        return "全拼 · 支持简拼/混拼 · 长按顶排输数字";
     }
 
     @Override
@@ -1200,10 +1208,57 @@ public final class KeyboardView extends View {
             float cx = (k.rect.left + k.rect.right) / 2;
             canvas.drawText(label, cx, cy, textPaint);
             if (k.sub != null) {
-                canvas.drawText(k.sub, k.rect.right - 6 * density, k.rect.top + 15 * density, subPaint);
+                float savedSubSize = subPaint.getTextSize();
+                if (!nineKey && page == PAGE_LETTERS) {
+                    subPaint.setTextSize((k.sub.length() > 2 ? 8.5f : 10f) * density);
+                }
+                canvas.drawText(k.sub, k.rect.right - (nineKey ? 6 : 4) * density,
+                        k.rect.top + (nineKey ? 15 : 12.5f) * density, subPaint);
+                subPaint.setTextSize(savedSubSize);
             }
         }
+        drawKeyPreview(canvas, hasDynamic, fgText, accentFg);
         textPaint.setTextSize(20 * density);
+    }
+
+    /** Elevated zero-GC keycap preview bubble for narrow 26-key QWERTY letter taps. */
+    private void drawKeyPreview(Canvas canvas, boolean hasDynamic, int fgText, int accentFg) {
+        Key k = pressedKey;
+        if (k == null || nineKey || page != PAGE_LETTERS || k.type != KEY_CHAR
+                || k.label == null || k.label.length() != 1) {
+            return;
+        }
+        String shown = (longPressFired && k.sub != null && k.sub.length() == 1
+                && Character.isDigit(k.sub.charAt(0))) ? k.sub : k.label;
+        float bw = Math.max(k.rect.width() * 1.42f, 44 * density);
+        float bh = 52 * density;
+        float left = k.rect.centerX() - bw / 2f;
+        if (left < 4 * density) left = 4 * density;
+        if (left + bw > getWidth() - 4 * density) left = getWidth() - 4 * density - bw;
+        float bottom = k.rect.top - 4 * density;
+        float top = bottom - bh;
+        if (top < 2 * density) {
+            top = 2 * density;
+            bottom = top + bh;
+        }
+        previewRect.set(left, top, left + bw, bottom);
+        previewBgPaint.setStyle(Paint.Style.FILL);
+        previewBgPaint.setColor(hasDynamic ? 0xF51A253B
+                : (theme.night ? 0xFF2B3445 : 0xFFFFFFFF));
+        canvas.drawRoundRect(previewRect, 10 * density, 10 * density, previewBgPaint);
+        previewBgPaint.setStyle(Paint.Style.STROKE);
+        previewBgPaint.setStrokeWidth(1.2f * density);
+        previewBgPaint.setColor(longPressFired ? accentFg
+                : (hasDynamic || theme.night ? 0x55FFFFFF : 0x33000000));
+        canvas.drawRoundRect(previewRect, 10 * density, 10 * density, previewBgPaint);
+        previewBgPaint.setStyle(Paint.Style.FILL);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setTextSize(26 * density);
+        textPaint.setFakeBoldText(true);
+        textPaint.setColor(longPressFired ? accentFg : fgText);
+        float cy = previewRect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f;
+        canvas.drawText(shown, previewRect.centerX(), cy, textPaint);
+        textPaint.setFakeBoldText(false);
     }
 
     private void drawFooter(Canvas canvas) {
@@ -1520,6 +1575,7 @@ public final class KeyboardView extends View {
         if (clipboardRect.contains(x, y)) return -7;
         if (keyboardRect.contains(x, y)) return -8;
         if (segmentRect.contains(x, y)) return -9;
+        if (editClearRect.contains(x, y)) return -15;
         if (settingsRect.contains(x, y)) return -2;
         if (expandRect.contains(x, y)) return -3;
         if (expanded) {
@@ -1556,6 +1612,7 @@ public final class KeyboardView extends View {
                 if (selectedSide != null || focusedSyllable >= 0 || sequentialReading) listener.onReadingToggle();
                 else listener.onSegment();
             }
+            else if (action == -15 && listener != null) listener.onClearInput();
             else if (action == -10 && listener != null) listener.onEmoji();
             else if (action == -11 && listener != null) listener.onHideKeyboard();
             else if (action == -12 && listener != null) listener.onQuickClipPaste();
@@ -1686,6 +1743,7 @@ public final class KeyboardView extends View {
 
     private void drawCompositionEditor(Canvas canvas) {
         segmentRect.setEmpty();
+        editClearRect.setEmpty();
         if (!hasEditStrip() || editText.isEmpty()) return;
         boolean hasDynamic = dynamicSkin.isActive();
         int normalColor = hasDynamic ? 0xFFF2F6FC : theme.text();
@@ -1711,12 +1769,27 @@ public final class KeyboardView extends View {
         editPaint.setTextSize(18 * density);
         editPaint.setColor(normalColor);
         if (editText.isEmpty()) return;
-        segmentRect.set(editRight(), top, getWidth(), bottom);
+        if (!nineKey) {
+            editClearRect.set(getWidth() - 38 * density, top, getWidth(), bottom);
+            segmentRect.set(editRight(), top, editClearRect.left, bottom);
+        } else {
+            segmentRect.set(editRight(), top, getWidth(), bottom);
+        }
         editPaint.setTypeface(android.graphics.Typeface.DEFAULT);
         editPaint.setTextSize(14 * density);
         editPaint.setColor(accentFg);
         canvas.drawText(selectedSide == null && focusedSyllable < 0 && !sequentialReading ? "分词" : "整词", segmentRect.centerX(),
                 top + stripHeight / 2 - (editPaint.ascent() + editPaint.descent()) / 2, editPaint);
+        if (!nineKey) {
+            int mutedColor = hasDynamic ? 0xFFAAB8CC : theme.muted();
+            editPaint.setColor((mutedColor & 0x00FFFFFF) | 0x55000000);
+            canvas.drawRect(editClearRect.left, top + 8 * density,
+                    editClearRect.left + density, bottom - 8 * density, editPaint);
+            editPaint.setColor(mutedColor);
+            editPaint.setTextSize(17 * density);
+            canvas.drawText("×", editClearRect.centerX(),
+                    top + stripHeight / 2 - (editPaint.ascent() + editPaint.descent()) / 2, editPaint);
+        }
         editPaint.setColor(normalColor);
         canvas.save();
         canvas.clipRect(0, top, editRight(), bottom);
@@ -1799,8 +1872,11 @@ public final class KeyboardView extends View {
                     invalidate();
                     if (pressedKey.type == KEY_BACKSPACE) {
                         handler.postDelayed(repeatDelete, 420);
-                    } else if (pressedKey.type == KEY_SEGMENT || (hasStrip() && pressedKey.type == KEY_CHAR
-                            && Character.isDigit(pressedKey.ch))) {
+                    } else if (pressedKey.type == KEY_SEGMENT
+                            || (hasStrip() && pressedKey.type == KEY_CHAR && Character.isDigit(pressedKey.ch))
+                            || (!nineKey && page == PAGE_LETTERS && pressedKey.type == KEY_CHAR
+                                    && pressedKey.sub != null && pressedKey.sub.length() == 1
+                                    && Character.isDigit(pressedKey.sub.charAt(0)))) {
                         longPressKey = pressedKey;
                         handler.postDelayed(digitLongPress, 380);
                     }
@@ -2033,15 +2109,14 @@ public final class KeyboardView extends View {
         syncSkinLoop();
     }
 
-    /** Right-bottom clock zone in 9-key mode (or whole footer after home in full-pinyin mode). */
+    /** Right-bottom clock zone in both 9-key and 26-key modes. */
     private boolean inClockTouchArea(float x, float y) {
-        float left = nineKey ? Math.max(52 * density, getWidth() - 104 * density) : 52 * density;
+        float left = Math.max(52 * density, getWidth() - 104 * density);
         return x >= left && x < getWidth() && y >= footerTop() && y < getHeight();
     }
 
-    /** Middle-bottom blank zone in 9-key mode: >= 5 rapid taps open the encrypted vault. */
+    /** Middle-bottom blank zone in both 9-key and 26-key modes: >= 5 rapid taps open the encrypted vault. */
     private boolean inVaultTouchArea(float x, float y) {
-        if (!nineKey) return false;
         float right = Math.max(52 * density, getWidth() - 104 * density);
         return x >= 52 * density && x < right && y >= footerTop() && y < getHeight();
     }

@@ -51,13 +51,41 @@ public final class Syllables {
             + "zhi zhong zhou zhu zhua zhuai zhuan zhuang zhui zhun zhuo zi zong zou zu zuan zui zun zuo";
     private static final String[] LIST = SYLLABLES.trim().split("\\s+");
     private static final Set<String> VALID = new HashSet<String>();
+    private static final int[][] TRIE_NEXT;
+    private static final boolean[] TRIE_END;
+    private static final boolean[] VALID_INITIAL = new boolean[26];
 
     private static final String[] NEIGHBOURS = new String[10];
 
     static {
+        int[][] next = new int[700][26];
+        boolean[] end = new boolean[700];
+        int nodeCount = 1;
         for (String s : LIST) {
             VALID.add(s);
+            if (!s.isEmpty()) {
+                int c0 = s.charAt(0) - 'a';
+                if (c0 >= 0 && c0 < 26) VALID_INITIAL[c0] = true;
+            }
+            int node = 0;
+            for (int i = 0; i < s.length(); i++) {
+                int c = s.charAt(i) - 'a';
+                int child = next[node][c];
+                if (child == 0) {
+                    if (nodeCount >= next.length) {
+                        next = java.util.Arrays.copyOf(next, next.length * 2);
+                        for (int k = nodeCount; k < next.length; k++) next[k] = new int[26];
+                        end = java.util.Arrays.copyOf(end, next.length);
+                    }
+                    child = nodeCount++;
+                    next[node][c] = child;
+                }
+                node = child;
+            }
+            end[node] = true;
         }
+        TRIE_NEXT = java.util.Arrays.copyOf(next, nodeCount);
+        TRIE_END = java.util.Arrays.copyOf(end, nodeCount);
         // 1 2 3
         // 4 5 6
         // 7 8 9
@@ -79,6 +107,153 @@ public final class Syllables {
 
     public static boolean isSyllable(String text) {
         return text != null && VALID.contains(text);
+    }
+
+    /** True if {@code c} can begin at least one valid Mandarin pinyin syllable (a..z except i, u, v). */
+    public static boolean isInitialChar(char c) {
+        return c >= 'a' && c <= 'z' && VALID_INITIAL[c - 'a'];
+    }
+
+    /** True if {@code s} is one of the three two-letter Mandarin initials zh/ch/sh. */
+    public static boolean isDigraphInitial(String s) {
+        return "zh".equals(s) || "ch".equals(s) || "sh".equals(s);
+    }
+
+    /** True if {@code text} is a prefix of at least one complete pinyin syllable. */
+    public static boolean isSyllablePrefix(String text) {
+        if (text == null || text.isEmpty() || text.length() > MAX_LEN) return false;
+        int node = 0;
+        for (int i = 0; i < text.length(); i++) {
+            int c = text.charAt(i) - 'a';
+            if (c < 0 || c >= 26) return false;
+            node = TRIE_NEXT[node][c];
+            if (node == 0) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Zero-allocation extraction of syllable-initial letters from a full-pinyin byte slice
+     * (e.g. "zenme", 2 -> "zm"; "xian", 2 -> "xa"). Writes into {@code out[outPos..]} and
+     * returns the number of bytes written.
+     */
+    public static int extractInitials(byte[] keyData, int off, int len, int charCount,
+                                      byte[] out, int outPos) {
+        if (len <= 0 || charCount <= 0) return 0;
+        if (charCount == 1) {
+            out[outPos] = keyData[off];
+            return 1;
+        }
+        if (charCount <= len && charCount <= 30
+                && dfsInitials(keyData, off, len, 0, charCount, 0, out, outPos)) {
+            return charCount;
+        }
+        String key = new String(keyData, off, len, java.nio.charset.StandardCharsets.US_ASCII);
+        List<String> parts = split(key, charCount);
+        int written = 0;
+        for (int i = 0; i < parts.size() && written < 30; i++) {
+            String p = parts.get(i);
+            if (!p.isEmpty()) out[outPos + written++] = (byte) p.charAt(0);
+        }
+        return written;
+    }
+
+    private static boolean dfsInitials(byte[] keyData, int off, int len, int pos,
+                                       int charCount, int depth, byte[] out, int outPos) {
+        if (depth == charCount) return pos == len;
+        int remChars = charCount - depth;
+        int remBytes = len - pos;
+        if (remBytes < remChars || remBytes > remChars * MAX_LEN) return false;
+        int node = 0;
+        int validMask = 0;
+        int maxL = Math.min(MAX_LEN, remBytes);
+        for (int l = 1; l <= maxL; l++) {
+            int c = (keyData[off + pos + l - 1] & 0xFF) - 'a';
+            if (c < 0 || c >= 26) break;
+            node = TRIE_NEXT[node][c];
+            if (node == 0) break;
+            if (TRIE_END[node]) validMask |= (1 << l);
+        }
+        if (validMask == 0) return false;
+        out[outPos + depth] = keyData[off + pos];
+        for (int l = maxL; l >= 1; l--) {
+            if ((validMask & (1 << l)) != 0
+                    && dfsInitials(keyData, off, len, pos + l, charCount, depth + 1, out, outPos)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Convenience string form of {@link #extractInitials} for small collections like UserLexicon. */
+    public static String initialsOf(String pinyin, int charCount) {
+        if (pinyin == null || pinyin.isEmpty() || charCount <= 0) return "";
+        byte[] bytes = pinyin.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] out = new byte[Math.min(32, Math.max(charCount, pinyin.length()))];
+        int n = extractInitials(bytes, 0, bytes.length, charCount, out, 0);
+        return new String(out, 0, n, java.nio.charset.StandardCharsets.US_ASCII);
+    }
+
+    /**
+     * Zero-allocation check whether a full-pinyin byte slice can be partitioned into
+     * {@code tokens.size()} valid syllables where each syllable matches the corresponding token:
+     *   - 1-letter initial or digraph ("zh"/"ch"/"sh"): syllable starts with token
+     *   - complete syllable (len >= 2): syllable equals token exactly
+     */
+    public static boolean matchesTokens(byte[] keyData, int off, int len, List<String> tokens) {
+        int k = tokens.size();
+        if (k == 0 || len < k || len > k * MAX_LEN) return false;
+        String first = tokens.get(0);
+        if (first.isEmpty() || (keyData[off] & 0xFF) != first.charAt(0)) return false;
+        if (first.length() >= 2 && !regionMatchesAscii(keyData, off, len, 0, first)) return false;
+        String last = tokens.get(k - 1);
+        if (last.length() >= 2 && !isDigraphInitial(last)) {
+            int start = len - last.length();
+            if (start < 0 || !regionMatchesAscii(keyData, off, len, start, last)) return false;
+        }
+        return dfsMatchTokens(keyData, off, len, 0, tokens, 0);
+    }
+
+    private static boolean dfsMatchTokens(byte[] keyData, int off, int len, int pos,
+                                          List<String> tokens, int idx) {
+        int k = tokens.size();
+        if (idx == k) return pos == len;
+        int remToks = k - idx;
+        int remBytes = len - pos;
+        if (remBytes < remToks || remBytes > remToks * MAX_LEN) return false;
+        String tok = tokens.get(idx);
+        int tl = tok.length();
+        if (remBytes < tl || !regionMatchesAscii(keyData, off, len, pos, tok)) return false;
+        if (tl >= 2 && !isDigraphInitial(tok)) {
+            return dfsMatchTokens(keyData, off, len, pos + tl, tokens, idx + 1);
+        }
+        int node = 0;
+        int validMask = 0;
+        int maxL = Math.min(MAX_LEN, remBytes);
+        for (int l = 1; l <= maxL; l++) {
+            int c = (keyData[off + pos + l - 1] & 0xFF) - 'a';
+            if (c < 0 || c >= 26) break;
+            node = TRIE_NEXT[node][c];
+            if (node == 0) break;
+            if (l >= tl && TRIE_END[node]) validMask |= (1 << l);
+        }
+        if (validMask == 0) return false;
+        for (int l = maxL; l >= tl; l--) {
+            if ((validMask & (1 << l)) != 0
+                    && dfsMatchTokens(keyData, off, len, pos + l, tokens, idx + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean regionMatchesAscii(byte[] data, int off, int len, int pos, String s) {
+        int sl = s.length();
+        if (pos < 0 || pos + sl > len) return false;
+        for (int i = 0; i < sl; i++) {
+            if ((data[off + pos + i] & 0xFF) != s.charAt(i)) return false;
+        }
+        return true;
     }
 
     static String[] allSyllables() {

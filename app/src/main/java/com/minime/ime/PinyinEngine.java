@@ -17,6 +17,26 @@ public final class PinyinEngine {
     static final double WORD_PENALTY = Math.log(100000000.0);
     private static final double FUZZY_PENALTY = 3.0;
     private static final double TYPO_PENALTY = 5.0;
+    private static final double INIT_CONSONANT_PENALTY = 2.2;
+    private static final double INIT_DIGRAPH_PENALTY = 1.6;
+    private static final double INIT_VOWEL_PENALTY = 4.2;
+    private static final double SINGLE_INIT_EXTRA = 2.2;
+    private static final int MIXED_MAX_SPAN = 20;
+    private static final int MIXED_MAX_TOKENS = 6;
+    private static final int MIXED_WORD_CHOICES = 20;
+    private static final double UE_ALIAS_PENALTY = 0.15;
+    private static final double QWERTY_TRANSPOSE_PENALTY = 2.8;
+    private static final double QWERTY_DUP_DEL_PENALTY = 3.0;
+    private static final double QWERTY_SUB_PENALTY = 3.8;
+    private static final double QWERTY_EXTRA_DEL_PENALTY = 4.4;
+    private static final double QWERTY_OMIT_INS_PENALTY = 4.6;
+    private static final String[] QWERTY_NEIGHBOURS = {
+            "qwsz", "vghn", "xdfv", "wersfx", "wrsd", "ertdgc", "rtyfhv",
+            "tyugjb", "uojk", "yuikhbn", "uiojlm", "iopk", "njk", "bhjm",
+            "ipkl", "ol", "wa", "etdf", "qweadz", "ryfg", "yihj",
+            "cfgb", "qesa", "zsdc", "tugh", "asx"
+    };
+    private static final char[] QWERTY_OMIT_CHARS = {'a', 'e', 'i', 'o', 'u', 'n', 'g', 'h'};
     // Confidence measured on the same log-frequency scale, without word-length
     // bonus. Editorial fallback-8 collisions alone do not count as strong.
     private static final double GOOD_RESULT_SCORE = Math.log1p(32);
@@ -36,6 +56,8 @@ public final class PinyinEngine {
     private boolean landscape;
     private boolean correctionEnabled = true;
     private String lastTopKey;
+    private boolean lastCleanFullMatch;
+    private boolean lastTopSingleWord;
     private List<String> lastTopSyllables = Collections.emptyList();
     private final Map<String, String> lastKeys = new HashMap<>();
     private final java.util.Set<String> lastEdited = new java.util.HashSet<>();
@@ -209,6 +231,213 @@ public final class PinyinEngine {
         return paths;
     }
 
+    private void addTrailingPredictions(String input, int mode, List<String> locks, List<Integer> breaks,
+                                        List<List<Cand>> basePaths, List<Cand> predictions) {
+        int maxTail = (mode == Dict.MODE_FULL) ? Syllables.MAX_LEN * 2 : Syllables.MAX_LEN;
+        for (int start = Math.max(0, input.length() - maxTail); start < input.length(); start++) {
+            List<Cand> preceding = basePaths.get(start);
+            if (preceding.isEmpty()) continue;
+            String tail = input.substring(start);
+            for (Dict.Entry e : dict.prefix(tail, 6, mode)) {
+                if (!allowed(e, start, locks, breaks)) continue;
+                String key = mode == Dict.MODE_T9 ? Dict.digitsOf(e.key)
+                        : mode == Dict.MODE_FUZZY ? Dict.fuzzyKey(e.key) : e.key;
+                int remaining = key.length() - tail.length();
+                if (remaining <= 0) continue;
+                Cand hit = word(e, remaining * 1.5);
+                for (int i = 0; i < Math.min(3, preceding.size()); i++) {
+                    Cand prev = preceding.get(i);
+                    double tb = start == 0
+                            ? contextBonus(hit.word)
+                            : transitionBonus(prev.lastWord, hit.word, true, hit.key);
+                    int bg = prev.bigramHits + (start > 0 && hasExplicitTransition(prev.lastWord, hit.word) ? 1 : 0);
+                    predictions.add(new Cand(prev.word + hit.word, prev.key + hit.key,
+                            prev.score + hit.score - (start == 0 ? 0 : WORD_PENALTY) + tb,
+                            prev, e, 0, bg));
+                }
+            }
+        }
+    }
+
+    /**
+     * 26-key mixed full-pinyin + initial-letter (jianpin) sentence DP table.
+     * Supports pure jianpin ("sm" -> 什么, "bjdx" -> 北京大学), digraph initials
+     * ("shf" -> 收费/是否/生活费, "zhg" -> 中国/这个), intra-word mixed ("zmban" -> 怎么办,
+     * "jtian" -> 今天, "nih" -> 你好), and cross-word mixed sentences ("zmshoufei" -> 怎么收费).
+     */
+    private List<List<Cand>> mixedSentenceTable(String input, List<Integer> breaks) {
+        int n = input.length();
+        List<List<Cand>> paths = new ArrayList<>(n + 1);
+        for (int i = 0; i <= n; i++) paths.add(new ArrayList<Cand>());
+        paths.get(0).add(new Cand("", "", 0, null, null));
+        List<String> noLocks = Collections.emptyList();
+        for (int end = 1; end <= n; end++) {
+            List<Cand> choices = new ArrayList<>();
+            int minStart = Math.max(0, end - MIXED_MAX_SPAN);
+            for (int start = minStart; start < end; start++) {
+                if (paths.get(start).isEmpty()) continue;
+                int spanLen = end - start;
+                String sub = input.substring(start, end);
+                List<Cand> hits = new ArrayList<>();
+                boolean hasFullHits = false;
+                if (dict.hasKeyLength(spanLen)) {
+                    List<Dict.Entry> rawFull = breaks.isEmpty()
+                            ? dict.exactTop(sub, Dict.MODE_FULL, 16)
+                            : dict.exact(sub, Dict.MODE_FULL);
+                    for (Dict.Entry e : rawFull) {
+                        if (allowed(e, start, noLocks, breaks)) {
+                            hits.add(word(e, 0));
+                            hasFullHits = true;
+                        }
+                    }
+                }
+                if (userLexicon != null) {
+                    for (Dict.Entry e : userLexicon.exact(sub, Dict.MODE_FULL)) {
+                        if (allowed(e, start, noLocks, breaks)) {
+                            hits.add(word(e, 0));
+                            hasFullHits = true;
+                        }
+                    }
+                }
+                if (!hasFullHits || spanLen == 1) {
+                    int spanLimit = spanLen == 1 ? 12 : (spanLen == 2 ? 24 : 16);
+                    addMixedSpanHits(sub, start, breaks, spanLimit, hits);
+                }
+                if (hits.isEmpty()) continue;
+                List<Cand> topHits = ranked(hits, MIXED_WORD_CHOICES);
+                for (int h = 0; h < topHits.size(); h++) {
+                    Cand hit = topHits.get(h);
+                    for (Cand prev : paths.get(start)) {
+                        double tb = start == 0
+                                ? contextBonus(hit.word)
+                                : transitionBonus(prev.lastWord, hit.word, end == n, hit.key);
+                        int bg = prev.bigramHits + (start > 0 && hasExplicitTransition(prev.lastWord, hit.word) ? 1 : 0);
+                        choices.add(new Cand(prev.word + hit.word, prev.key + hit.key,
+                                prev.score + hit.score - (start == 0 ? 0 : WORD_PENALTY) + tb,
+                                prev, hit.entry, 0, bg));
+                    }
+                }
+            }
+            int beamWidth = n <= 12 ? 48 : (end == n ? 32 : 16);
+            paths.set(end, ranked(choices, beamWidth));
+        }
+        return paths;
+    }
+
+    private void addMixedSpanHits(String sub, int start, List<Integer> breaks, int limit, List<Cand> out) {
+        int len = sub.length();
+        if (len == 1) {
+            char c = sub.charAt(0);
+            if (!Syllables.isInitialChar(c)) return;
+            double pen = (isVowelInitial(c) ? INIT_VOWEL_PENALTY : INIT_CONSONANT_PENALTY) + SINGLE_INIT_EXTRA;
+            for (Dict.Entry e : dict.exactTop(sub, Dict.MODE_INITIALS, limit)) {
+                out.add(word(e, pen));
+            }
+            if (userLexicon != null) {
+                for (Dict.Entry e : userLexicon.exact(sub, Dict.MODE_INITIALS)) {
+                    out.add(word(e, pen));
+                }
+            }
+            return;
+        }
+        if (len > 18) return;
+        List<MixedTokens> tokList = mixedTokenizations(sub, start, breaks, MIXED_MAX_TOKENS, 6);
+        for (MixedTokens mt : tokList) {
+            if (mt.abbrevCount == 0) continue;
+            int tokLimit = mt.tokens.size() == 1 ? Math.min(limit, 10) : limit;
+            double pen = mt.penalty + (mt.tokens.size() == 1 ? SINGLE_INIT_EXTRA : 0.0);
+            for (Dict.Entry e : dict.matchMixed(mt.tokens, tokLimit)) {
+                out.add(word(e, pen));
+            }
+            if (userLexicon != null) {
+                for (Dict.Entry e : userLexicon.matchMixed(mt.tokens)) {
+                    out.add(word(e, pen));
+                }
+            }
+        }
+    }
+
+    private static boolean isVowelInitial(char c) {
+        return c == 'a' || c == 'e' || c == 'o';
+    }
+
+    private static final class MixedTokens implements Comparable<MixedTokens> {
+        final List<String> tokens;
+        final double penalty;
+        final int abbrevCount;
+        MixedTokens(List<String> tokens, double penalty, int abbrevCount) {
+            this.tokens = tokens;
+            this.penalty = penalty;
+            this.abbrevCount = abbrevCount;
+        }
+        @Override public int compareTo(MixedTokens o) {
+            int d = Double.compare(penalty, o.penalty);
+            return d != 0 ? d : Integer.compare(tokens.size(), o.tokens.size());
+        }
+    }
+
+    private static List<MixedTokens> mixedTokenizations(String sub, int start, List<Integer> breaks,
+                                                        int maxTokens, int limit) {
+        List<MixedTokens> out = new ArrayList<>();
+        double[] bestPen = {Double.POSITIVE_INFINITY};
+        collectMixedTokens(sub, start, breaks, 0, maxTokens, 0.0, 0, new ArrayList<String>(), out, bestPen);
+        if (out.size() <= 1) return out;
+        Collections.sort(out);
+        return out.size() > limit ? new ArrayList<>(out.subList(0, limit)) : out;
+    }
+
+    private static void collectMixedTokens(String sub, int start, List<Integer> breaks, int pos,
+                                           int maxTokens, double pen, int abbrev, List<String> path,
+                                           List<MixedTokens> out, double[] bestPen) {
+        int n = sub.length();
+        if (out.size() >= 24 || pen > bestPen[0] + 5.0) return;
+        if (pos == n) {
+            if (pen < bestPen[0]) bestPen[0] = pen;
+            out.add(new MixedTokens(new ArrayList<>(path), pen, abbrev));
+            return;
+        }
+        int remTokens = maxTokens - path.size();
+        int remChars = n - pos;
+        if (remTokens <= 0 || remChars > remTokens * Syllables.MAX_LEN) return;
+        // 1. Prefer complete pinyin syllables (len 6..2, zero abbreviation penalty)
+        int maxLen = Math.min(Syllables.MAX_LEN, remChars);
+        for (int l = maxLen; l >= 2; l--) {
+            if (crossesBreak(start + pos, start + pos + l, breaks)) continue;
+            String tok = sub.substring(pos, pos + l);
+            if (Syllables.isSyllable(tok)) {
+                path.add(tok);
+                collectMixedTokens(sub, start, breaks, pos + l, maxTokens, pen, abbrev, path, out, bestPen);
+                path.remove(path.size() - 1);
+            }
+        }
+        // 2. Two-letter Mandarin digraph initials zh/ch/sh
+        if (remChars >= 2 && !crossesBreak(start + pos, start + pos + 2, breaks)) {
+            String dg = sub.substring(pos, pos + 2);
+            if (Syllables.isDigraphInitial(dg)) {
+                path.add(dg);
+                collectMixedTokens(sub, start, breaks, pos + 2, maxTokens,
+                        pen + INIT_DIGRAPH_PENALTY, abbrev + 1, path, out, bestPen);
+                path.remove(path.size() - 1);
+            }
+        }
+        // 3. Single-letter initial (a..z except i, u, v)
+        char c = sub.charAt(pos);
+        if (Syllables.isInitialChar(c)) {
+            double p = isVowelInitial(c) ? INIT_VOWEL_PENALTY : INIT_CONSONANT_PENALTY;
+            path.add(sub.substring(pos, pos + 1));
+            collectMixedTokens(sub, start, breaks, pos + 1, maxTokens, pen + p, abbrev + 1, path, out, bestPen);
+            path.remove(path.size() - 1);
+        }
+    }
+
+    private static boolean crossesBreak(int segStart, int segEnd, List<Integer> breaks) {
+        if (breaks == null || breaks.isEmpty()) return false;
+        for (int b : breaks) {
+            if (b > segStart && b < segEnd) return true;
+        }
+        return false;
+    }
+
     public String bestSentence(String input, int mode) {
         if (input == null || input.isEmpty() || !dict.isLoaded()) return null;
         input = mode == Dict.MODE_T9 ? sanitizeDigits(input) : sanitize(input);
@@ -236,6 +465,8 @@ public final class PinyinEngine {
     public List<String> candidates(String input, int max, int mode, List<String> locks,
                                    List<Integer> breaks, List<T9Corrector.Tap> taps) {
         lastTopKey = null;
+        lastCleanFullMatch = false;
+        lastTopSingleWord = false;
         lastKeys.clear();
         lastEdited.clear();
         lastTopSyllables = Collections.emptyList();
@@ -262,6 +493,26 @@ public final class PinyinEngine {
         }
         List<List<Cand>> sentPaths = sentenceTable(input, mode, locks, breaks);
         clean.addAll(sentPaths.get(input.length()));
+        // Compatibility alias: users commonly type "lue"/"nue" for "lve"/"nve" (略/虐/忽略/战略/虐待).
+        if (mode == Dict.MODE_FULL && (input.indexOf("lue") >= 0 || input.indexOf("nue") >= 0)) {
+            String ueAlt = input.replace("lue", "lve").replace("nue", "nve");
+            for (Dict.Entry e : dict.exact(ueAlt, Dict.MODE_FULL)) {
+                if (allowed(e, 0, locks, breaks)) {
+                    clean.add(word(e, UE_ALIAS_PENALTY - contextBonus(e.word)));
+                    if (allowedExact != exactEntries) allowedExact.add(e);
+                }
+            }
+            if (userLexicon != null) {
+                for (Dict.Entry e : userLexicon.exact(ueAlt, Dict.MODE_FULL)) {
+                    if (allowed(e, 0, locks, breaks)) {
+                        clean.add(word(e, UE_ALIAS_PENALTY - contextBonus(e.word)));
+                    }
+                }
+            }
+            for (Cand c : sentences(ueAlt, Dict.MODE_FULL, locks, breaks)) {
+                clean.add(new Cand(c.word, c.key, c.score - UE_ALIAS_PENALTY, c, null));
+            }
+        }
         List<Cand> pool = new ArrayList<>(clean);
         List<Cand> t9Corrections = new ArrayList<>();
         if (correctionEnabled && locks.isEmpty() && breaks.isEmpty() && mode == Dict.MODE_FULL && input.length() >= 2) {
@@ -274,28 +525,46 @@ public final class PinyinEngine {
             }
         }
         List<Cand> predictions = new ArrayList<>();
-        if (clean.isEmpty()) {
-            // Reuse already-computed prefix paths from sentPaths instead of re-running
-            // sentences() up to 6 times on every partial-syllable keystroke.
-            for (int start = Math.max(0, input.length() - Syllables.MAX_LEN); start < input.length(); start++) {
-                List<Cand> preceding = sentPaths.get(start);
-                if (preceding.isEmpty()) continue;
-                String tail = input.substring(start);
-                for (Dict.Entry e : dict.prefix(tail, 6, mode)) {
-                    if (!allowed(e, start, locks, breaks)) continue;
-                    String key = mode == Dict.MODE_T9 ? Dict.digitsOf(e.key)
-                            : mode == Dict.MODE_FUZZY ? Dict.fuzzyKey(e.key) : e.key;
-                    int remaining = key.length() - tail.length();
-                    if (remaining <= 0) continue;
-                    Cand hit = word(e, remaining * 1.5);
-                    for (int i = 0; i < Math.min(3, preceding.size()); i++) {
-                        Cand prev = preceding.get(i);
-                        predictions.add(new Cand(prev.word + hit.word, prev.key + hit.key,
-                                prev.score + hit.score - (start == 0 ? 0 : WORD_PENALTY),
-                                prev, e));
-                    }
+        boolean usedMixedJianpin = false;
+        boolean hasMixedComplete = false;
+        boolean nonSyllableOnly = onlyNonSyllableSingleClean(clean, exactEntries);
+        boolean cleanFullValid = !clean.isEmpty() && !nonSyllableOnly;
+        lastCleanFullMatch = cleanFullValid;
+        boolean allowMixedFull = mode == Dict.MODE_FULL && locks.isEmpty() && input.length() >= 2
+                && !cleanFullValid;
+        if (clean.isEmpty() || allowMixedFull) {
+            if (clean.isEmpty()) {
+                // Reuse already-computed prefix paths from sentPaths instead of re-running
+                // sentences() up to 6 times on every partial-syllable keystroke.
+                addTrailingPredictions(input, mode, locks, breaks, sentPaths, predictions);
+            }
+            if (allowMixedFull) {
+                List<List<Cand>> mixedPaths = mixedSentenceTable(input, breaks);
+                List<Cand> mixedComplete = mixedPaths.get(input.length());
+                int beforePreds = predictions.size();
+                addTrailingPredictions(input, mode, locks, breaks, mixedPaths, predictions);
+                if (!mixedComplete.isEmpty()) {
+                    usedMixedJianpin = true;
+                    hasMixedComplete = true;
+                    pool.addAll(mixedComplete);
+                    // Let direct prefix completions (e.g. "so" -> 送/搜, "beij" -> 北京,
+                    // "zmshoufe" -> 怎么收费) compete directly by score alongside jianpin words.
+                    if (!predictions.isEmpty()) pool.addAll(predictions);
+                } else if (predictions.size() > beforePreds) {
+                    usedMixedJianpin = true;
+                }
+                if (correctionEnabled && breaks.isEmpty() && input.length() >= 4 && input.length() <= 24) {
+                    addQwertyCorrections(input, false, pool);
                 }
             }
+        }
+        // Also recover fast-typing transpositions / accidental doubled letters when the
+        // input happened to split into an incoherent 3+ segment full-pinyin salad
+        // (e.g. "xinazai" -> 希腊在 instead of 现在, "nihaao" -> 你哈奥 instead of 你好).
+        if (correctionEnabled && mode == Dict.MODE_FULL && locks.isEmpty() && breaks.isEmpty()
+                && cleanFullValid && !hasStrongExactWord(allowedExact)
+                && input.length() >= 5 && input.length() <= 16) {
+            addQwertyCorrections(input, true, pool);
         }
         if (correctionEnabled && breaks.isEmpty() && mode == Dict.MODE_T9
                 && input.length() >= 3 && input.length() <= EDIT_MAX_INPUT) {
@@ -342,6 +611,16 @@ public final class PinyinEngine {
                     userPhrasePinned = true;
                 }
                 if (result.size() >= max) break;
+            }
+            if (result.isEmpty() && mode == Dict.MODE_FULL && locks.isEmpty()
+                    && clean.isEmpty() && input.length() >= 2 && !Syllables.isSyllablePrefix(input)) {
+                for (Dict.Entry e : userLexicon.exact(input, Dict.MODE_INITIALS)) {
+                    if (e.word.codePointCount(0, e.word.length()) > 1 && !contains(result, e.word)) {
+                        result.add(word(e, 0));
+                        userPhrasePinned = true;
+                    }
+                    if (result.size() >= max) break;
+                }
             }
         }
         if (mode == Dict.MODE_T9 && !t9Corrections.isEmpty() && result.isEmpty()) {
@@ -438,12 +717,13 @@ public final class PinyinEngine {
         double[] nnAfter = null;
         if (neuralReranker != null && neuralReranker.isLoaded() && correctionEnabled
                 && !userPhrasePinned && breaks.isEmpty()
-                && result.size() > 1 && input.length() >= 4) {
+                && result.size() > 1 && (input.length() >= 4 || (hasMixedComplete && input.length() >= 3))) {
             boolean hasCtx = contextText != null && contextText.length() >= 2;
             boolean hasExactWord = !exactEntries.isEmpty();
             boolean longSentence = !result.isEmpty() && result.get(0).word.length() >= 4 && input.length() >= 10;
             boolean lockedLongSentence = !locks.isEmpty() && !hasExactWord && input.length() >= 8;
-            if (hasCtx || lockedLongSentence
+            boolean mixedJianpin = hasMixedComplete && (input.length() >= 3 || hasCtx);
+            if (hasCtx || lockedLongSentence || mixedJianpin
                     || (locks.isEmpty() && ((!hasExactWord && input.length() >= 6) || longSentence))) {
                 nnAfter = rerankTop(result, hasCtx, hasExactWord, input.length());
             }
@@ -453,6 +733,7 @@ public final class PinyinEngine {
         if (!result.isEmpty()) {
             Cand top = result.get(0);
             lastTopKey = top.key;
+            lastTopSingleWord = top.segCount <= 1;
             lastTopSyllables = top.syllables();
         }
         for (Cand c : result) {
@@ -628,6 +909,27 @@ public final class PinyinEngine {
         return null;
     }
 
+    /**
+     * True when {@code clean} has no atomic whole-word hit and every composed path
+     * relies on a non-syllable 1-letter interjection key in dict.bin (e.g. "m" -> 姆/呣
+     * on "nihaom" / "zaim" / "wom"), which must not block 26-key jianpin/mixed decoding.
+     */
+    private static boolean onlyNonSyllableSingleClean(List<Cand> clean, List<Dict.Entry> exactEntries) {
+        if (clean.isEmpty() || !exactEntries.isEmpty()) return false;
+        for (Cand c : clean) {
+            boolean hasNonSyllable = false;
+            for (Cand cur = c; cur != null; cur = cur.previous) {
+                if (cur.entry != null && cur.entry.key.length() == 1
+                        && !Syllables.isSyllable(cur.entry.key)) {
+                    hasNonSyllable = true;
+                    break;
+                }
+            }
+            if (!hasNonSyllable) return false;
+        }
+        return true;
+    }
+
     private double[] rerankTop(List<Cand> result, boolean hasCtx, boolean hasExactWord, int inputLen) {
         int topK = (hasCtx && inputLen <= 10) ? RERANK_CTX_TOP_K : RERANK_TOP_K;
         int k = Math.min(topK, result.size());
@@ -708,6 +1010,92 @@ public final class PinyinEngine {
             if (score(e.word, e.freq) >= GOOD_RESULT_SCORE) return true;
         }
         return false;
+    }
+
+    /**
+     * Lightweight 26-key QWERTY typo recovery when exact full-pinyin parsing fails:
+     * adjacent transpositions (nihoa->你好, beijign->北京, womne->我们, zenem->怎么),
+     * accidental doubled/extra letters (nihaao->你好), adjacent-key slips (zhegw->这个),
+     * and single omitted letters in 5+ letter words (beijig->北京, zhonggo->中国).
+     */
+    private void addQwertyCorrections(String input, boolean lightOnly, List<Cand> out) {
+        int n = input.length();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        boolean hasSameLen = dict.hasKeyLength(n);
+        int strongHits = 0;
+
+        // 1. Adjacent-character transpositions (most common fast-typing QWERTY slip)
+        for (int i = 0; i + 1 < n; i++) {
+            char a = input.charAt(i), b = input.charAt(i + 1);
+            if (a == b) continue;
+            String tr = input.substring(0, i) + b + a + input.substring(i + 2);
+            if (!seen.add(tr)) continue;
+            boolean matchedExact = false;
+            if (hasSameLen) {
+                for (Dict.Entry e : dict.exactTop(tr, Dict.MODE_FULL, 6)) {
+                    out.add(makeWord(e, QWERTY_TRANSPOSE_PENALTY - contextBonus(e.word), 1));
+                    matchedExact = true;
+                    if (score(e.word, e.freq) >= GOOD_RESULT_SCORE) strongHits++;
+                }
+            }
+            if (!lightOnly && !matchedExact && n >= 6) {
+                List<Cand> sent = sentences(tr, Dict.MODE_FULL);
+                for (int k = 0; k < Math.min(3, sent.size()); k++) {
+                    Cand c = sent.get(k);
+                    out.add(new Cand(c.word, c.key, c.score - QWERTY_TRANSPOSE_PENALTY, c, null, 1, c.bigramHits));
+                    strongHits++;
+                }
+            }
+        }
+
+        // 2. Repeated-tap / single extra letter deletion
+        if (dict.hasKeyLength(n - 1)) {
+            for (int i = 0; i < n; i++) {
+                boolean doubled = (i > 0 && input.charAt(i) == input.charAt(i - 1))
+                        || (i + 1 < n && input.charAt(i) == input.charAt(i + 1));
+                if (lightOnly && !doubled) continue;
+                if (!doubled && n < 5) continue;
+                String del = input.substring(0, i) + input.substring(i + 1);
+                if (!seen.add(del)) continue;
+                double pen = doubled ? QWERTY_DUP_DEL_PENALTY : QWERTY_EXTRA_DEL_PENALTY;
+                for (Dict.Entry e : dict.exactTop(del, Dict.MODE_FULL, 6)) {
+                    out.add(makeWord(e, pen - contextBonus(e.word), 1));
+                    if (doubled && score(e.word, e.freq) >= GOOD_RESULT_SCORE) strongHits++;
+                }
+            }
+        }
+        if (lightOnly) return;
+
+        // 3. QWERTY adjacent-key single substitution
+        if (hasSameLen) {
+            for (int i = 0; i < n; i++) {
+                char c = input.charAt(i);
+                if (c < 'a' || c > 'z') continue;
+                String nb = QWERTY_NEIGHBOURS[c - 'a'];
+                for (int j = 0; j < nb.length(); j++) {
+                    char rep = nb.charAt(j);
+                    String sub = input.substring(0, i) + rep + input.substring(i + 1);
+                    if (!seen.add(sub)) continue;
+                    for (Dict.Entry e : dict.exactTop(sub, Dict.MODE_FULL, 4)) {
+                        out.add(makeWord(e, QWERTY_SUB_PENALTY - contextBonus(e.word), 1));
+                        if (score(e.word, e.freq) >= GOOD_RESULT_SCORE) strongHits++;
+                    }
+                }
+            }
+        }
+
+        // 4. Single omitted vowel/nasal in 5+ letter words when passes 1-3 found no strong hit
+        if (strongHits == 0 && n >= 5 && n <= 16 && dict.hasKeyLength(n + 1)) {
+            for (int i = 1; i <= n; i++) {
+                for (char insCh : QWERTY_OMIT_CHARS) {
+                    String ins = input.substring(0, i) + insCh + input.substring(i);
+                    if (!seen.add(ins)) continue;
+                    for (Dict.Entry e : dict.exactTop(ins, Dict.MODE_FULL, 4)) {
+                        out.add(makeWord(e, QWERTY_OMIT_INS_PENALTY - contextBonus(e.word), 1));
+                    }
+                }
+            }
+        }
     }
 
     /** Fast single-edit whole-entry fallback with touch/timing/personal reweighting; respects locked prefixes. */
@@ -888,6 +1276,16 @@ public final class PinyinEngine {
         String input = mode == Dict.MODE_T9 ? sanitizeDigits(raw) : sanitize(raw);
         List<Prefix> result = new ArrayList<>();
         List<Cand> pool = new ArrayList<>();
+        boolean startsWithFullSyllable = false;
+        if (mode == Dict.MODE_FULL && locks.isEmpty()) {
+            int maxSy = Math.min(Syllables.MAX_LEN, input.length());
+            for (int l = 2; l <= maxSy; l++) {
+                if (Syllables.isSyllable(input.substring(0, l)) && !crossesBreak(0, l, breaks)) {
+                    startsWithFullSyllable = true;
+                    break;
+                }
+            }
+        }
         for (int end = 1; end < input.length(); end++) {
             List<Cand> hits = new ArrayList<>();
             String prefix = input.substring(0, end);
@@ -895,12 +1293,24 @@ public final class PinyinEngine {
                 if (allowed(e, 0, locks, breaks)) hits.add(word(e, 0));
             if (userLexicon != null) for (Dict.Entry e : userLexicon.exact(prefix, mode))
                 if (allowed(e, 0, locks, breaks)) hits.add(word(e, 0));
+            if (hits.isEmpty() && mode == Dict.MODE_FULL && locks.isEmpty() && end <= 10
+                    && Syllables.isInitialChar(input.charAt(end))
+                    && (end >= 2 || !startsWithFullSyllable)) {
+                List<Cand> mixedHits = new ArrayList<>();
+                addMixedSpanHits(prefix, 0, breaks, end == 1 ? 12 : 8, mixedHits);
+                for (Cand mc : ranked(mixedHits, end == 1 ? 12 : 8)) {
+                    hits.add(mc.withTyped(prefix));
+                }
+            }
             pool.addAll(ranked(hits, 200));
         }
         // Preserve distinct (word, consumed-boundary) readings such as 公差/gongcha (7)
         // vs 公差/gongchai (8) for the split-segment panel while normal candidate bars
         // still deduplicate by visible word without an extra decode pass.
-        for (Cand c : rankedByBoundary(pool, 200)) result.add(new Prefix(c.word, c.key, c.key.length()));
+        for (Cand c : rankedByBoundary(pool, 200)) {
+            int consumed = c.typed != null ? c.typed.length() : c.key.length();
+            result.add(new Prefix(c.word, c.key, consumed, c.typed));
+        }
         return result;
     }
 
@@ -940,7 +1350,8 @@ public final class PinyinEngine {
     private static List<Cand> rankedByBoundary(List<Cand> candidates, int max) {
         Map<String, Cand> unique = new HashMap<>();
         for (Cand c : candidates) {
-            String bucket = c.word + "\0" + c.key.length();
+            int consumed = c.typed != null ? c.typed.length() : c.key.length();
+            String bucket = c.word + "\0" + consumed;
             Cand old = unique.get(bucket);
             if (old == null || c.compareTo(old) < 0) unique.put(bucket, c);
         }
@@ -951,6 +1362,8 @@ public final class PinyinEngine {
     }
 
     public String lastTopKey() { return lastTopKey; }
+    public boolean lastCleanFullMatch() { return lastCleanFullMatch; }
+    public boolean lastTopSingleWord() { return lastTopSingleWord; }
     public String keyForCandidate(String word) { return lastKeys.get(word); }
     public List<String> lastTopSyllables() { return new ArrayList<>(lastTopSyllables); }
 
@@ -982,13 +1395,17 @@ public final class PinyinEngine {
         final int segCount;
         final int tailSingleRun;
         final int maxSingleRun;
+        final String typed;
         Cand(String word, String key, double score, Cand previous, Dict.Entry entry) {
-            this(word, key, score, previous, entry, 0, previous == null ? 0 : previous.bigramHits);
+            this(word, key, score, previous, entry, 0, previous == null ? 0 : previous.bigramHits, null);
         }
         Cand(String word, String key, double score, Cand previous, Dict.Entry entry, int events) {
-            this(word, key, score, previous, entry, events, previous == null ? 0 : previous.bigramHits);
+            this(word, key, score, previous, entry, events, previous == null ? 0 : previous.bigramHits, null);
         }
         Cand(String word, String key, double score, Cand previous, Dict.Entry entry, int events, int bigramHits) {
+            this(word, key, score, previous, entry, events, bigramHits, null);
+        }
+        Cand(String word, String key, double score, Cand previous, Dict.Entry entry, int events, int bigramHits, String typed) {
             this.word = word;
             this.key = key;
             this.lastWord = entry != null ? entry.word : word;
@@ -997,6 +1414,7 @@ public final class PinyinEngine {
             this.entry = entry;
             this.events = events;
             this.bigramHits = bigramHits;
+            this.typed = typed;
             if (entry != null) {
                 int prevSeg = previous == null ? 0 : previous.segCount;
                 int prevTail = previous == null ? 0 : previous.tailSingleRun;
@@ -1014,6 +1432,9 @@ public final class PinyinEngine {
                 this.tailSingleRun = 0;
                 this.maxSingleRun = 0;
             }
+        }
+        Cand withTyped(String rawTyped) {
+            return new Cand(word, key, score, previous, entry, events, bigramHits, rawTyped);
         }
         List<String> syllables() {
             List<String> result = previous == null ? new ArrayList<String>() : previous.syllables();
