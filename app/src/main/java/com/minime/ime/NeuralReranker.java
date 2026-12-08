@@ -31,7 +31,7 @@ public final class NeuralReranker {
     static {
         boolean ok = false;
         try {
-            System.loadLibrary("minime_lm");
+            System.loadLibrary(AppStrings.NATIVE_LIB);
             ok = true;
         } catch (UnsatisfiedLinkError ignored) {
         }
@@ -46,6 +46,24 @@ public final class NeuralReranker {
     private static native boolean nativeHasNeon();
     private static native double[] nativeScoreBatch(
             long handle, int[] ctxTokens, int[] flatCandTokens, int[] candOffsets, long budgetMs);
+    private static native boolean nativeVerifyApp(Object context);
+    private static native void nativeUnmaskAsset(byte[] buf, int off, int len, long salt);
+
+    /** Verifies release APK signing certificate inside native code; passes in debug/JVM tests. */
+    static boolean verifyAppIntegrity(Object context) {
+        if (!NATIVE_AVAILABLE) return true;
+        try {
+            return nativeVerifyApp(context);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** In-place native keystream unmasking for protected assets (zero heap overhead). */
+    static void unmaskAsset(byte[] buf, int off, int len, long salt) {
+        if (!NATIVE_AVAILABLE || buf == null || len <= 0) return;
+        nativeUnmaskAsset(buf, off, len, salt);
+    }
 
     private int vocabSize, nLayer, nHead, nEmbd, headDim, maxCtx, ffnDim;
     private final Map<Character, Integer> charToId = new HashMap<Character, Integer>(16384);

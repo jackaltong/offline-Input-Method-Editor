@@ -12,6 +12,24 @@ import android.widget.TextView;
 
 /** Embedded panels avoid focus-stealing dialogs while an editor is composing. */
 final class ImePanels {
+    static boolean isDynamicSkin(Context c) {
+        return DynamicSkinRenderer.isEnabled(DynamicSkinRenderer.currentId(c));
+    }
+    static int panelText(Context c, KeyboardTheme t) {
+        return isDynamicSkin(c) ? 0xFFF2F6FC : t.text();
+    }
+    static int panelMuted(Context c, KeyboardTheme t) {
+        return isDynamicSkin(c) ? 0xFFAAB8CC : t.muted();
+    }
+    static int panelAccent(Context c, KeyboardTheme t) {
+        return isDynamicSkin(c) ? t.accentOnDark() : t.accent;
+    }
+    static int panelSurface(Context c, KeyboardTheme t) {
+        return isDynamicSkin(c) ? 0xB8151E30 : t.surface();
+    }
+    static int panelBorder(Context c, KeyboardTheme t) {
+        return isDynamicSkin(c) ? 0x33FFFFFF : KeyboardTheme.blend(t.background, t.accent, .18f);
+    }
     static int dp(Context c, int value) {
         return Math.round(value * c.getResources().getDisplayMetrics().density);
     }
@@ -23,7 +41,7 @@ final class ImePanels {
     }
     static TextView text(Context c, LinearLayout parent, String value) {
         TextView v = new TextView(c);
-        v.setText(value); v.setTextSize(16); v.setTextColor(KeyboardTheme.load(c).text());
+        v.setText(value); v.setTextSize(16); v.setTextColor(panelText(c, KeyboardTheme.load(c)));
         v.setPadding(dp(c, 8), dp(c, 8), dp(c, 8), dp(c, 8));
         parent.addView(v); return v;
     }
@@ -50,7 +68,7 @@ final class ImePanels {
     }
     static View wrap(Context c, String title, LinearLayout content, Runnable back, View headerExtra) {
         LinearLayout root = column(c);
-        root.setBackgroundColor(KeyboardTheme.load(c).background);
+        root.setBackgroundColor(isDynamicSkin(c) ? Color.TRANSPARENT : KeyboardTheme.load(c).background);
         LinearLayout header = row(c, root);
         header.setGravity(android.view.Gravity.CENTER_VERTICAL);
         Button returnButton = button(c, header, "‹ 返回键盘", back);
@@ -96,22 +114,25 @@ final class ImePanels {
         return root;
     }
     private static void styleButton(Button b, KeyboardTheme t) {
+        Context c = b.getContext();
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(t.surface()); bg.setCornerRadius(dp(b.getContext(), 8));
-        bg.setStroke(dp(b.getContext(), 1), KeyboardTheme.blend(t.background, t.accent, .18f));
-        b.setBackground(bg); b.setTextColor(t.text());
-        b.setMinHeight(dp(b.getContext(), 44)); b.setMinimumHeight(dp(b.getContext(), 44));
+        bg.setColor(panelSurface(c, t)); bg.setCornerRadius(dp(c, 8));
+        bg.setStroke(dp(c, 1), panelBorder(c, t));
+        b.setBackground(bg); b.setTextColor(panelText(c, t));
+        b.setMinHeight(dp(c, 44)); b.setMinimumHeight(dp(c, 44));
         b.setStateListAnimator(null);
-        b.setPadding(dp(b.getContext(), 8), dp(b.getContext(), 4), dp(b.getContext(), 8), dp(b.getContext(), 4));
+        b.setPadding(dp(c, 8), dp(c, 4), dp(c, 8), dp(c, 4));
     }
     static void recolor(View root, KeyboardTheme t) {
+        Context c = root.getContext();
         if (root instanceof CursorPadView) ((CursorPadView)root).setTheme(t);
         else if (root instanceof AnimatedSwitchView) ((AnimatedSwitchView)root).setTheme(t);
         else if (root instanceof Button) styleButton((Button)root, t);
-        else if (root instanceof TextView) ((TextView)root).setTextColor(t.text());
+        else if (root instanceof TextView) ((TextView)root).setTextColor(panelText(c, t));
         if (root instanceof SeekBar) {
-            ((SeekBar)root).setProgressTintList(android.content.res.ColorStateList.valueOf(t.accent));
-            ((SeekBar)root).setThumbTintList(android.content.res.ColorStateList.valueOf(t.accent));
+            int ac = panelAccent(c, t);
+            ((SeekBar)root).setProgressTintList(android.content.res.ColorStateList.valueOf(ac));
+            ((SeekBar)root).setThumbTintList(android.content.res.ColorStateList.valueOf(ac));
         }
         if (root instanceof android.view.ViewGroup) {
             android.view.ViewGroup group = (android.view.ViewGroup)root;
@@ -122,7 +143,7 @@ final class ImePanels {
                          Runnable clear, Runnable editing, Runnable chooseBackground,
                          Runnable reloadBackground, Runnable onAiRerankChanged,
                          Runnable onFrequentHintChanged, Runnable onKeepScreenOnChanged,
-                         Runnable onSelectOnMoveChanged) {
+                         Runnable onSelectOnMoveChanged, Runnable onAutoCapChanged) {
         LinearLayout body = column(c);
         body.setPadding(0, 0, 0, 0);
         final View[] root = {null};
@@ -139,9 +160,11 @@ final class ImePanels {
         Button[] tabButtons = new Button[3];
         final int[] selectedTab = {0};
         Runnable tabStyle = () -> {
+            int ac = panelAccent(c, theme);
+            int mu = panelMuted(c, theme);
             for (int i = 0; i < 3; i++) {
                 tabButtons[i].setText((selectedTab[0] == i ? "● " : "") + tabNames[i]);
-                tabButtons[i].setTextColor(selectedTab[0] == i ? theme.accent : theme.muted());
+                tabButtons[i].setTextColor(selectedTab[0] == i ? ac : mu);
             }
         };
         for (int i = 0; i < 3; i++) {
@@ -187,6 +210,15 @@ final class ImePanels {
                     if (onSelectOnMoveChanged != null) onSelectOnMoveChanged.run();
                 },
                 theme, experienceRecolor, openInfo, true);
+        addSwitchRow(c, smartCard, "英文句首自动大写",
+                "英文输入时在段首、换行后及句末标点（. ! ? 。！？）后自动抬起单次大写 Shift，打完首字母自动回落小写；自动避开密码/邮箱/网址框与常见缩写（如 Mr. / e.g. / .com），且单独输入 i / i'm / i'll 时首位自动给出 I / I'm / I'll。",
+                prefs.getBoolean("english_auto_cap", true),
+                () -> prefs.getBoolean("english_auto_cap", true),
+                enabled -> {
+                    prefs.edit().putBoolean("english_auto_cap", enabled).apply();
+                    if (onAutoCapChanged != null) onAutoCapChanged.run();
+                },
+                theme, experienceRecolor, openInfo, true);
 
         // Group 2: Interaction & display toggles
         LinearLayout uiCard = addSectionCard(c, experience, "交互与显示", theme, experienceRecolor);
@@ -221,7 +253,7 @@ final class ImePanels {
         toolsLabel.setTextSize(11.5f);
         toolsLabel.setTypeface(null, android.graphics.Typeface.BOLD);
         toolsLabel.setPadding(dp(c, 4), dp(c, 8), dp(c, 4), dp(c, 3));
-        experienceRecolor.add(() -> toolsLabel.setTextColor(theme.muted()));
+        experienceRecolor.add(() -> toolsLabel.setTextColor(panelMuted(c, theme)));
         LinearLayout expTools = row(c, experience);
         button(c, expTools, "文本编辑  ›", editing);
         Button clearButton = button(c, expTools, "清除学习词库", clear);
@@ -233,9 +265,12 @@ final class ImePanels {
         preview.setGravity(android.view.Gravity.CENTER_VERTICAL);
         preview.setPadding(dp(c, 14), 0, dp(c, 14), 0);
         preview.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(c, 40)));
+        final Runnable[] updateSkinLabelsRef = {null};
         Runnable refresh = () -> {
+            boolean dyn = isDynamicSkin(c);
             if (root[0] != null) {
-                root[0].setBackgroundColor(theme.background); recolor(root[0], theme);
+                root[0].setBackgroundColor(dyn ? Color.TRANSPARENT : theme.background);
+                recolor(root[0], theme);
             }
             if (nightSwitch[0] != null) nightSwitch[0].setChecked(theme.night, false);
             for (Runnable r : experienceRecolor) r.run();
@@ -248,6 +283,7 @@ final class ImePanels {
             preview.setBackground(bg);
             preview.setTextColor(theme.text());
             tabStyle.run();
+            if (updateSkinLabelsRef[0] != null) updateSkinLabelsRef[0].run();
             theme.save(c); apply.run();
         };
         LinearLayout presets = row(c, appearance);
@@ -319,20 +355,23 @@ final class ImePanels {
         final Button[] skinButtons = new Button[DynamicSkinRenderer.SKIN_IDS.length];
         Runnable updateSkinLabels = () -> {
             String active = DynamicSkinRenderer.currentId(c);
+            int ac = panelAccent(c, theme);
+            int fg = panelText(c, theme);
             for (int i = 0; i < skinButtons.length; i++) {
                 boolean on = DynamicSkinRenderer.SKIN_IDS[i].equals(active);
                 skinButtons[i].setText((on ? "✓ " : "") + DynamicSkinRenderer.SKIN_LABELS[i]);
-                skinButtons[i].setTextColor(on ? theme.accent : theme.text());
+                skinButtons[i].setTextColor(on ? ac : fg);
             }
         };
+        updateSkinLabelsRef[0] = updateSkinLabels;
         for (int i = 0; i < DynamicSkinRenderer.SKIN_IDS.length; i += 2) {
             LinearLayout skinRow = row(c, background);
             for (int j = 0; j < 2 && i + j < DynamicSkinRenderer.SKIN_IDS.length; j++) {
                 final int idx = i + j;
                 skinButtons[idx] = button(c, skinRow, DynamicSkinRenderer.SKIN_LABELS[idx], () -> {
                     DynamicSkinRenderer.saveId(c, DynamicSkinRenderer.SKIN_IDS[idx]);
-                    updateSkinLabels.run();
                     reloadBackground.run();
+                    refresh.run();
                 });
             }
         }
@@ -389,11 +428,12 @@ final class ImePanels {
         parent.addView(card, lp);
 
         Runnable styleCard = () -> {
-            lbl.setTextColor(theme.muted());
+            boolean dyn = isDynamicSkin(c);
+            lbl.setTextColor(panelMuted(c, theme));
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(theme.surface());
+            bg.setColor(dyn ? 0xB011192A : theme.surface());
             bg.setCornerRadius(dp(c, 10));
-            bg.setStroke(dp(c, 1), KeyboardTheme.blend(theme.background, theme.accent, 0.16f));
+            bg.setStroke(dp(c, 1), dyn ? 0x2EFFFFFF : KeyboardTheme.blend(theme.background, theme.accent, 0.16f));
             card.setBackground(bg);
         };
         styleCard.run();
@@ -415,8 +455,10 @@ final class ImePanels {
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, dp(c, 1));
             dlp.setMargins(dp(c, 12), 0, dp(c, 12), 0);
             card.addView(div, dlp);
-            recolorHooks.add(() -> div.setBackgroundColor(KeyboardTheme.blend(theme.surface(), theme.text(), 0.08f)));
-            div.setBackgroundColor(KeyboardTheme.blend(theme.surface(), theme.text(), 0.08f));
+            recolorHooks.add(() -> div.setBackgroundColor(isDynamicSkin(c)
+                    ? 0x22FFFFFF : KeyboardTheme.blend(theme.surface(), theme.text(), 0.08f)));
+            div.setBackgroundColor(isDynamicSkin(c)
+                    ? 0x22FFFFFF : KeyboardTheme.blend(theme.surface(), theme.text(), 0.08f));
         }
 
         LinearLayout row = new LinearLayout(c);
@@ -442,7 +484,7 @@ final class ImePanels {
         final Runnable updateStateBadge = () -> {
             boolean on = stateSupplier.get();
             stateBadge.setText(on ? "已开" : "已关");
-            stateBadge.setTextColor(on ? theme.accent : theme.muted());
+            stateBadge.setTextColor(on ? panelAccent(c, theme) : panelMuted(c, theme));
             stateBadge.setTypeface(null, on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
         };
 
@@ -475,15 +517,16 @@ final class ImePanels {
         infoHit.addView(infoIcon, iconLp);
 
         Runnable styleInfo = () -> {
-            titleView.setTextColor(theme.text());
+            boolean dyn = isDynamicSkin(c);
+            titleView.setTextColor(panelText(c, theme));
             updateStateBadge.run();
             toggle.setTheme(theme);
             GradientDrawable badge = new GradientDrawable();
             badge.setShape(GradientDrawable.OVAL);
             badge.setColor(Color.TRANSPARENT);
-            badge.setStroke(dp(c, 1), KeyboardTheme.blend(theme.surface(), theme.muted(), 0.72f));
+            badge.setStroke(dp(c, 1), dyn ? 0x66AAB8CC : KeyboardTheme.blend(theme.surface(), theme.muted(), 0.72f));
             infoIcon.setBackground(badge);
-            infoIcon.setTextColor(theme.muted());
+            infoIcon.setTextColor(panelMuted(c, theme));
         };
         styleInfo.run();
         recolorHooks.add(styleInfo);
@@ -516,10 +559,15 @@ final class ImePanels {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(c, 16), dp(c, 14), dp(c, 16), dp(c, 12));
         card.setClickable(true); // swallow clicks inside card
+        boolean dyn = isDynamicSkin(c);
+        int modalSurf = dyn ? 0xF0151E30 : theme.surface();
+        int modalText = panelText(c, theme);
+        int modalMuted = panelMuted(c, theme);
+        int modalAccent = panelAccent(c, theme);
         GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(theme.surface());
+        cardBg.setColor(modalSurf);
         cardBg.setCornerRadius(dp(c, 14));
-        cardBg.setStroke(dp(c, 1), KeyboardTheme.blend(theme.background, theme.accent, 0.32f));
+        cardBg.setStroke(dp(c, 1), dyn ? 0x44FFFFFF : KeyboardTheme.blend(theme.background, theme.accent, 0.32f));
         card.setBackground(cardBg);
 
         LinearLayout header = new LinearLayout(c);
@@ -531,13 +579,13 @@ final class ImePanels {
         titleView.setText(title);
         titleView.setTextSize(15f);
         titleView.setTypeface(null, android.graphics.Typeface.BOLD);
-        titleView.setTextColor(theme.text());
+        titleView.setTextColor(modalText);
         header.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
 
         TextView closeX = new TextView(c);
         closeX.setText("×");
         closeX.setTextSize(18f);
-        closeX.setTextColor(theme.muted());
+        closeX.setTextColor(modalMuted);
         closeX.setPadding(dp(c, 8), 0, dp(c, 2), 0);
         closeX.setOnClickListener(v -> host.removeView(scrim));
         header.addView(closeX, new LinearLayout.LayoutParams(-2, -2));
@@ -546,7 +594,7 @@ final class ImePanels {
         descView.setText(description);
         descView.setTextSize(13f);
         descView.setLineSpacing(0f, 1.32f);
-        descView.setTextColor(KeyboardTheme.blend(theme.text(), theme.muted(), 0.25f));
+        descView.setTextColor(dyn ? 0xFFD6E0F0 : KeyboardTheme.blend(theme.text(), theme.muted(), 0.25f));
         descView.setPadding(0, dp(c, 8), 0, dp(c, 10));
         card.addView(descView, new LinearLayout.LayoutParams(-1, -2));
 
@@ -556,8 +604,8 @@ final class ImePanels {
         footer.setGravity(android.view.Gravity.CENTER_VERTICAL);
         GradientDrawable statusBg = new GradientDrawable();
         statusBg.setColor(currentlyEnabled
-                ? KeyboardTheme.blend(theme.surface(), theme.accent, 0.16f)
-                : KeyboardTheme.blend(theme.surface(), theme.text(), 0.06f));
+                ? (dyn ? ((0x2E << 24) | (modalAccent & 0x00FFFFFF)) : KeyboardTheme.blend(theme.surface(), theme.accent, 0.16f))
+                : (dyn ? 0x1AFFFFFF : KeyboardTheme.blend(theme.surface(), theme.text(), 0.06f)));
         statusBg.setCornerRadius(dp(c, 9));
         footer.setBackground(statusBg);
         footer.setPadding(dp(c, 10), dp(c, 7), dp(c, 10), dp(c, 7));
@@ -567,7 +615,7 @@ final class ImePanels {
         statusText.setText(currentlyEnabled ? "● 当前状态：已开启" : "○ 当前状态：已关闭");
         statusText.setTextSize(12.5f);
         statusText.setTypeface(null, android.graphics.Typeface.BOLD);
-        statusText.setTextColor(currentlyEnabled ? theme.accent : theme.muted());
+        statusText.setTextColor(currentlyEnabled ? modalAccent : modalMuted);
         footer.addView(statusText, new LinearLayout.LayoutParams(0, -2, 1f));
 
         TextView okBtn = new TextView(c);

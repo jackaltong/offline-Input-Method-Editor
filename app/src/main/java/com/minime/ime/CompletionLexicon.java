@@ -91,9 +91,39 @@ public final class CompletionLexicon {
     public List<String> english(String typed, int limit) {
         List<String> result = new ArrayList<>();
         if (typed.isEmpty() || limit <= 0) return result;
-        result.add(typed);
-        if (limit == 1) return result;
         String lower = typed.toLowerCase(Locale.ROOT);
+        // Standalone English pronoun "i" and contractions ("i'", "i'm", "i'll", "i've", "i'd"):
+        // promote capitalized form to #1 while keeping the typed literal immediately selectable.
+        String normLower = lower.replace('’', '\'');
+        if (normLower.equals("i")) {
+            result.add("I");
+            if (result.size() < limit && !result.contains(typed)) result.add(typed);
+        } else if (normLower.equals("i'")) {
+            for (String c : new String[]{"I'm", "I'll", "I've", "I'd"}) {
+                if (result.size() < limit) result.add(c);
+            }
+            if (result.size() < limit && !result.contains(typed)) result.add(typed);
+            return result;
+        } else if (normLower.equals("i'm")) {
+            result.add("I'm");
+            if (result.size() < limit && !result.contains(typed)) result.add(typed);
+            return result;
+        } else if (normLower.equals("i'll") || normLower.equals("i'l")) {
+            result.add("I'll");
+            if (result.size() < limit && !result.contains(typed)) result.add(typed);
+            return result;
+        } else if (normLower.equals("i've") || normLower.equals("i'v")) {
+            result.add("I've");
+            if (result.size() < limit && !result.contains(typed)) result.add(typed);
+            return result;
+        } else if (normLower.equals("i'd")) {
+            result.add("I'd");
+            if (result.size() < limit && !result.contains(typed)) result.add(typed);
+            return result;
+        } else {
+            result.add(typed);
+        }
+        if (result.size() >= limit) return result;
         boolean caps = typed.length() > 1 && typed.equals(typed.toUpperCase(Locale.ROOT));
         boolean title = Character.isUpperCase(typed.charAt(0))
                 && typed.substring(1).equals(typed.substring(1).toLowerCase(Locale.ROOT));
@@ -181,17 +211,27 @@ public final class CompletionLexicon {
 
     /**
      * Extracts the active English word prefix immediately before the cursor from
-     * already-committed editor text, returning empty for email/URL/domain/code
-     * identifier tokens (e.g. "@qq", ".com", "https://api", "user_name", "a1b").
+     * already-committed editor text, supporting contractions ("i'", "i'm", "i'll", "don't")
+     * while returning empty for email/URL/domain/code identifier tokens
+     * (e.g. "@qq", ".com", "https://api", "user_name", "a1b").
      */
     public static String extractEnglishPrefix(CharSequence textBeforeCursor) {
         if (textBeforeCursor == null || textBeforeCursor.length() == 0) return "";
         int end = textBeforeCursor.length();
         int start = end;
+        boolean seenApostrophe = false;
         while (start > 0 && end - start < 40) {
             char c = textBeforeCursor.charAt(start - 1);
             if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
                 start--;
+            } else if ((c == '\'' || c == '’') && !seenApostrophe && start >= 2) {
+                char beforeApos = textBeforeCursor.charAt(start - 2);
+                if ((beforeApos >= 'a' && beforeApos <= 'z') || (beforeApos >= 'A' && beforeApos <= 'Z')) {
+                    seenApostrophe = true;
+                    start--;
+                } else {
+                    break;
+                }
             } else {
                 break;
             }

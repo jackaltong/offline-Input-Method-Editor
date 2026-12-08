@@ -261,25 +261,101 @@ public final class Syllables {
     }
 
     private static final String INITIALS = "b p m f d t n l g k h j q x zh ch sh r z c s y w";
+    private static final String[] INITIAL_LIST = INITIALS.split(" ");
+
+    /** True for single-letter or digraph Mandarin pinyin initials (b..w, zh/ch/sh). */
+    public static boolean isInitial(String s) {
+        if (s == null || s.isEmpty() || s.length() > 2) return false;
+        for (String init : INITIAL_LIST) if (init.equals(s)) return true;
+        return false;
+    }
 
     /** First-character choices: complete syllables, initials, then literal digit. */
     public static List<String> leadingReadings(String digits) {
+        return sidebarReadings(digits, true);
+    }
+
+    /**
+     * Sidebar choices for a 9-key digit suffix: complete syllables (longest first),
+     * followed by matching initials (digraphs zh/ch/sh then single letters b/c/d/...),
+     * and optionally the literal leading digit (for the first position only).
+     */
+    public static List<String> sidebarReadings(String digits, boolean includeLiteralDigit) {
         List<String> out = readings(digits, 0, null);
         java.util.Collections.sort(out, (a, b) -> {
             int d = Integer.compare(b.length(), a.length());
             return d == 0 ? a.compareTo(b) : d;
         });
+        if (digits == null || digits.isEmpty()) return out;
         List<String> initials = new ArrayList<>();
-        if (digits.isEmpty()) return out;
-        for (String s : INITIALS.split(" "))
+        for (String s : INITIAL_LIST)
             if (digits.startsWith(code(s)) && !out.contains(s)) initials.add(s);
         java.util.Collections.sort(initials, (a, b) -> {
             int d = Integer.compare(b.length(), a.length());
             return d == 0 ? a.compareTo(b) : d;
         });
         out.addAll(initials);
-        out.add(digits.substring(0, 1));
+        if (includeLiteralDigit) out.add(digits.substring(0, 1));
         return out;
+    }
+
+    /** Complete syllables plus matching initials at {@code offset} for chip reading pickers. */
+    public static List<String> readingsWithInitials(String digits, int offset, String current) {
+        List<String> out = readings(digits, offset, current);
+        if (digits == null || offset < 0 || offset >= digits.length()) return out;
+        String tail = digits.substring(offset);
+        List<String> initials = new ArrayList<>();
+        for (String s : INITIAL_LIST)
+            if (tail.startsWith(code(s)) && !out.contains(s)) initials.add(s);
+        java.util.Collections.sort(initials, (a, b) -> {
+            if (a.equals(current)) return b.equals(current) ? 0 : -1;
+            if (b.equals(current)) return 1;
+            int d = Integer.compare(b.length(), a.length());
+            return d == 0 ? a.compareTo(b) : d;
+        });
+        if (current != null && initials.contains(current)) {
+            out.add(0, current);
+            initials.remove(current);
+        }
+        out.addAll(initials);
+        return out;
+    }
+
+    /**
+     * Longest valid pinyin syllable or prefix starting with {@code initial} whose 9-key
+     * code matches the start of {@code tailDigits} (e.g. ("2","b")->"b", ("22","b")->"ba",
+     * ("2264","b")->"bang").
+     */
+    public static String bestPrefixWithInitial(String tailDigits, String initial) {
+        if (tailDigits == null || initial == null || initial.isEmpty()) return initial;
+        String initCode = code(initial);
+        if (initCode == null || !tailDigits.startsWith(initCode)) return initial;
+        int maxLen = Math.min(MAX_LEN, tailDigits.length());
+        for (int len = maxLen; len > initial.length(); len--) {
+            String target = tailDigits.substring(0, len);
+            for (String s : LIST) {
+                if (s.length() == len && s.startsWith(initial) && target.equals(code(s))) {
+                    return s;
+                }
+            }
+        }
+        for (int len = maxLen; len > initial.length(); len--) {
+            String target = tailDigits.substring(0, len);
+            String best = null;
+            int bestRank = Integer.MAX_VALUE;
+            for (String s : LIST) {
+                if (s.length() < len || !s.startsWith(initial)) continue;
+                String pref = s.substring(0, len);
+                if (!target.equals(code(pref))) continue;
+                int rank = partialPrefixRank(pref);
+                if (rank < bestRank) {
+                    bestRank = rank;
+                    best = pref;
+                }
+            }
+            if (best != null) return best;
+        }
+        return initial;
     }
 
     public static List<String> startingWith(String initial) {

@@ -47,7 +47,7 @@ public final class QuickReplyStore {
     private boolean loaded;
 
     public QuickReplyStore(File dir) {
-        this.file = new File(dir, "quick_replies.tsv");
+        this.file = new File(dir, AppStrings.QUICK_REPLY_FILE);
     }
 
     public synchronized void load() {

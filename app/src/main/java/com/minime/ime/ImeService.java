@@ -32,6 +32,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
     private static final String KEY_FREQUENT_HINT = "frequent_hint_pulse";
     private static final String KEY_KEEP_SCREEN_ON = "keep_screen_on";
     private static final String KEY_SELECT_ON_MOVE = "select_on_move";
+    private static final String KEY_AUTO_CAP = "english_auto_cap";
 
     private final Dict dict = new Dict();
     private final BigramLm bigramLm = new BigramLm();
@@ -59,6 +60,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
     private String lastCopiedOrCutText;
 
     private KeyboardView keyboardView;
+    private DynamicSkinBackdropView panelSkinBackdrop;
     private android.widget.FrameLayout inputRoot;
     private View activePanel;
     private final List<String> lockedSyllables = new ArrayList<>();
@@ -83,6 +85,9 @@ public final class ImeService extends InputMethodService implements KeyboardView
     private boolean chinese = true;
     private boolean secureField;
     private boolean englishSuggestions = true;
+    private boolean autoCapEnabled = true;
+    private int fieldAutoCapMode = EnglishAutoCap.MODE_SENTENCES;
+    private boolean autoShiftManualOverride;
     private String englishPrefix = "";
     private boolean nineKey;
     private int page;
@@ -116,6 +121,10 @@ public final class ImeService extends InputMethodService implements KeyboardView
     @Override
     public void onCreate() {
         super.onCreate();
+        if (!NeuralReranker.verifyAppIntegrity(getApplicationContext())) {
+            stopSelf();
+            return;
+        }
         engine = new PinyinEngine(dict);
         userLexicon = new UserLexicon(getFilesDir());
         userLexicon.load();
@@ -129,6 +138,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
         frequentHintEnabled = p.getBoolean(KEY_FREQUENT_HINT, true);
         keepScreenOnEnabled = p.getBoolean(KEY_KEEP_SCREEN_ON, true);
         selectOnMoveEnabled = p.getBoolean(KEY_SELECT_ON_MOVE, false);
+        autoCapEnabled = p.getBoolean(KEY_AUTO_CAP, true);
         startClipboardTracking();
         loadDictionaryAsync();
     }
@@ -140,13 +150,16 @@ public final class ImeService extends InputMethodService implements KeyboardView
                 long t0 = System.currentTimeMillis();
                 // Independent assets: English and mixed input also work if the
                 // large Chinese asset is unavailable.
-                try { englishLexicon.load(getAssets().open("english.tsv")); }
-                catch (Exception e) { android.util.Log.w(TAG, "English load failed", e); }
-                try { mixedLexicon.load(getAssets().open("mixed.tsv")); }
-                catch (Exception e) { android.util.Log.w(TAG, "Mixed load failed", e); }
-                try { stockLexicon.load(getAssets().open("stocks.tsv")); }
-                catch (Exception e) { android.util.Log.w(TAG, "Stock load failed", e); }
-                try (InputStream in = getAssets().open("dict.bin")) {
+                try (InputStream in = AssetCodec.open(getAssets().open(AppStrings.ASSET_ENGLISH), AppStrings.ASSET_ENGLISH)) {
+                    englishLexicon.load(in);
+                } catch (Exception e) { android.util.Log.w(TAG, "English load failed", e); }
+                try (InputStream in = AssetCodec.open(getAssets().open(AppStrings.ASSET_MIXED), AppStrings.ASSET_MIXED)) {
+                    mixedLexicon.load(in);
+                } catch (Exception e) { android.util.Log.w(TAG, "Mixed load failed", e); }
+                try (InputStream in = AssetCodec.open(getAssets().open(AppStrings.ASSET_STOCKS), AppStrings.ASSET_STOCKS)) {
+                    stockLexicon.load(in);
+                } catch (Exception e) { android.util.Log.w(TAG, "Stock load failed", e); }
+                try (InputStream in = AssetCodec.open(getAssets().open(AppStrings.ASSET_DICT), AppStrings.ASSET_DICT)) {
                     dict.load(in);
                     dictReady = true;
                     android.util.Log.i(TAG, "dict loaded: " + dict.size() + " records in "
@@ -155,12 +168,12 @@ public final class ImeService extends InputMethodService implements KeyboardView
                     dictReady = false;
                     android.util.Log.w(TAG, "dict load failed", e);
                 }
-                try (InputStream in = getAssets().open("next_phrases.tsv")) {
+                try (InputStream in = AssetCodec.open(getAssets().open(AppStrings.ASSET_NEXT_PHRASES), AppStrings.ASSET_NEXT_PHRASES)) {
                     predictor.load(in);
                 } catch (Exception e) {
                     android.util.Log.w(TAG, "Next-phrase load failed", e);
                 }
-                try (InputStream in = getAssets().open("bigram.bgq")) {
+                try (InputStream in = AssetCodec.open(getAssets().open(AppStrings.ASSET_BIGRAM), AppStrings.ASSET_BIGRAM)) {
                     long tb = System.currentTimeMillis();
                     bigramLm.load(in);
                     engine.setBigramLm(bigramLm);
@@ -191,7 +204,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
                 predictor.setNeuralReranker(neuralReranker);
                 return;
             }
-            try (InputStream in = getAssets().open("reranker-4m.safetensors")) {
+            try (InputStream in = AssetCodec.open(getAssets().open(AppStrings.ASSET_RERANKER), AppStrings.ASSET_RERANKER)) {
                 long tn = System.currentTimeMillis();
                 neuralReranker.load(in);
                 if (!aiRerankEnabled || destroyed) {
@@ -252,6 +265,43 @@ public final class ImeService extends InputMethodService implements KeyboardView
         selectionAnchor = -1;
     }
 
+    private void onAutoCapChanged() {
+        autoCapEnabled = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_AUTO_CAP, true);
+        autoShiftManualOverride = false;
+        if (!autoCapEnabled && keyboardView != null) {
+            keyboardView.setAutoShift(0, false);
+        } else {
+            updateAutoShift(getCurrentInputConnection(), false);
+        }
+    }
+
+    @Override public void onShiftManualChange(int newShift) {
+        autoShiftManualOverride = true;
+    }
+
+    /** Synchronizes visual single-shot Shift with sentence/line boundaries in English mode. */
+    private void updateAutoShift(InputConnection ic, boolean respectOverride) {
+        if (chinese || page != KeyboardView.PAGE_LETTERS || keyboardView == null) return;
+        if (!autoCapEnabled || fieldAutoCapMode == EnglishAutoCap.MODE_OFF) return;
+        if (respectOverride && autoShiftManualOverride) return;
+        if (fieldAutoCapMode == EnglishAutoCap.MODE_CHARACTERS) {
+            keyboardView.setAutoShift(2, true);
+            return;
+        }
+        boolean shouldCap;
+        CharSequence before = (ic == null) ? null : ic.getTextBeforeCursor(40, 0);
+        if (before != null) {
+            shouldCap = EnglishAutoCap.shouldCapitalize(before, fieldAutoCapMode);
+        } else if (ic != null) {
+            int req = fieldAutoCapMode == EnglishAutoCap.MODE_WORDS
+                    ? InputType.TYPE_TEXT_FLAG_CAP_WORDS : InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+            shouldCap = ic.getCursorCapsMode(req) != 0;
+        } else {
+            shouldCap = false;
+        }
+        keyboardView.setAutoShift(shouldCap ? 1 : 0, false);
+    }
+
     /** Keeps screen awake while IME is actively shown when enabled; releases immediately when hidden or disabled. */
     private void applyKeepScreenOn() {
         boolean active = keepScreenOnEnabled && imeWindowVisible && !destroyed;
@@ -284,6 +334,11 @@ public final class ImeService extends InputMethodService implements KeyboardView
                         keyboardView.getMeasuredHeight(), View.MeasureSpec.EXACTLY));
             }
         };
+        panelSkinBackdrop = new DynamicSkinBackdropView(this, keyboardView.dynamicSkin());
+        panelSkinBackdrop.setVisibility(View.GONE);
+        android.widget.FrameLayout.LayoutParams skinLp = new android.widget.FrameLayout.LayoutParams(-1, -1);
+        skinLp.topMargin = keyboardView.floatingHeight();
+        inputRoot.addView(panelSkinBackdrop, skinLp);
         inputRoot.addView(keyboardView, new android.widget.FrameLayout.LayoutParams(-1, -2));
         inputRoot.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         if (getWindow() != null && getWindow().getWindow() != null) {
@@ -367,6 +422,8 @@ public final class ImeService extends InputMethodService implements KeyboardView
             frequentHintEnabled = sp.getBoolean(KEY_FREQUENT_HINT, true);
             keepScreenOnEnabled = sp.getBoolean(KEY_KEEP_SCREEN_ON, true);
             selectOnMoveEnabled = sp.getBoolean(KEY_SELECT_ON_MOVE, false);
+            autoCapEnabled = sp.getBoolean(KEY_AUTO_CAP, true);
+            autoShiftManualOverride = false;
             if (secureField) editUndoStack.clear();
             imeWindowVisible = true;
             applyKeepScreenOn();
@@ -390,6 +447,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
                 captureClipboard(false);
                 refreshQuickClipOffer();
             }
+            updateAutoShift(getCurrentInputConnection(), false);
         }
     }
 
@@ -536,6 +594,23 @@ public final class ImeService extends InputMethodService implements KeyboardView
         page = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
                 || cls == InputType.TYPE_CLASS_DATETIME
                 ? KeyboardView.PAGE_NUMBERS : KeyboardView.PAGE_LETTERS;
+        if (secureField || cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
+                || cls == InputType.TYPE_CLASS_DATETIME) {
+            fieldAutoCapMode = EnglishAutoCap.MODE_OFF;
+        } else if (cls == InputType.TYPE_CLASS_TEXT && (
+                variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                || variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+                || variation == InputType.TYPE_TEXT_VARIATION_URI
+                || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                || variation == InputType.TYPE_TEXT_VARIATION_FILTER)) {
+            fieldAutoCapMode = EnglishAutoCap.MODE_OFF;
+        } else if (info != null && (info.inputType & InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS) != 0) {
+            fieldAutoCapMode = EnglishAutoCap.MODE_CHARACTERS;
+        } else if (info != null && (info.inputType & InputType.TYPE_TEXT_FLAG_CAP_WORDS) != 0) {
+            fieldAutoCapMode = EnglishAutoCap.MODE_WORDS;
+        } else {
+            fieldAutoCapMode = EnglishAutoCap.MODE_SENTENCES;
+        }
         if (keyboardView != null) keyboardView.setPage(page);
     }
 
@@ -569,11 +644,13 @@ public final class ImeService extends InputMethodService implements KeyboardView
             }
             clearLastCommittedWord();
             if (page == KeyboardView.PAGE_LETTERS && englishSuggestions && !secureField
-                    && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) {
+                    && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '\'' || c == '’')) {
                 refreshEnglishSuggestions(ic);
             } else {
                 clearEnglishSuggestions();
             }
+            autoShiftManualOverride = false;
+            updateAutoShift(ic, false);
             return;
         }
         if (page != KeyboardView.PAGE_LETTERS) {
@@ -690,6 +767,8 @@ public final class ImeService extends InputMethodService implements KeyboardView
                 ic.deleteSurroundingText(1, 0);
                 if (!secureField) editUndoStack.recordDelete(delCh);
                 refreshEnglishSuggestions(ic);
+                autoShiftManualOverride = false;
+                updateAutoShift(ic, false);
                 return;
             }
             clearEnglishSuggestions();
@@ -709,6 +788,10 @@ public final class ImeService extends InputMethodService implements KeyboardView
         }
         ic.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL));
         ic.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL));
+        if (!chinese) {
+            autoShiftManualOverride = false;
+            mainHandler.post(() -> updateAutoShift(getCurrentInputConnection(), false));
+        }
     }
 
     @Override
@@ -721,6 +804,8 @@ public final class ImeService extends InputMethodService implements KeyboardView
         if (!chinese) {
             clearEnglishSuggestions();
             commitLiteral(ic, " ");
+            autoShiftManualOverride = false;
+            updateAutoShift(ic, false);
             return;
         }
         if (!candidates.isEmpty() && !predictionMode) {
@@ -772,6 +857,10 @@ public final class ImeService extends InputMethodService implements KeyboardView
         } else {
             ic.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER));
             ic.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER));
+            if (!chinese) {
+                autoShiftManualOverride = false;
+                mainHandler.post(() -> updateAutoShift(getCurrentInputConnection(), false));
+            }
         }
     }
 
@@ -794,6 +883,8 @@ public final class ImeService extends InputMethodService implements KeyboardView
             keyboardView.setCandidates(candidates);
             keyboardView.setSyllables(null);
         }
+        autoShiftManualOverride = false;
+        updateAutoShift(getCurrentInputConnection(), false);
     }
 
     @Override
@@ -821,6 +912,10 @@ public final class ImeService extends InputMethodService implements KeyboardView
         undo = null;
         page = value;
         if (keyboardView != null) keyboardView.setPage(page);
+        if (!chinese && page == KeyboardView.PAGE_LETTERS) {
+            autoShiftManualOverride = false;
+            updateAutoShift(getCurrentInputConnection(), false);
+        }
     }
 
     @Override
@@ -859,7 +954,9 @@ public final class ImeService extends InputMethodService implements KeyboardView
     }
 
     @Override public void onSideReading(String reading) {
-        if (nineKey && chinese && page == KeyboardView.PAGE_LETTERS && Syllables.isSyllable(reading)) {
+        if (nineKey && chinese && page == KeyboardView.PAGE_LETTERS
+                && (Syllables.isSyllable(reading)
+                || (sequentialIndex >= 0 && Syllables.isInitial(reading)))) {
             selectReadingSequence(Math.max(0, sequentialIndex), reading);
             return;
         }
@@ -881,10 +978,12 @@ public final class ImeService extends InputMethodService implements KeyboardView
     }
 
     private void selectReadingSequence(int index, String reading) {
-        if (index < 0 || index >= syllableRanges.size() || !Syllables.isSyllable(reading)) return;
+        boolean isFull = Syllables.isSyllable(reading);
+        if (index < 0 || index >= syllableRanges.size() || (!isFull && !Syllables.isInitial(reading))) return;
         int start = syllableRanges.get(index)[0];
         if (!fitsBreaks(start, reading.length())) return;
-        if (!composing.toString().startsWith(Syllables.code(reading), start)) return;
+        String readingCode = Syllables.code(reading);
+        if (readingCode == null || !composing.toString().startsWith(readingCode, start)) return;
         List<String> prefix = new ArrayList<>();
         for (int i = 0; i < index; i++) {
             String part = syllableTexts.get(i);
@@ -896,7 +995,11 @@ public final class ImeService extends InputMethodService implements KeyboardView
         // suffix must remain free to change from wu/ge to zu/he, for example.
         lockedSyllables.clear(); lockedSyllables.addAll(prefix);
         confirmedCount = prefix.size();
-        sequentialIndex = prefix.size();
+        int lockedDigits = start + reading.length();
+        // Advance to the next syllable slot only when a complete syllable was locked
+        // and more digits remain; keep sequentialIndex on the current slot for trailing
+        // initials (e.g. a/b/c on 22642) or the final syllable so the user can switch freely.
+        sequentialIndex = (isFull && lockedDigits < composing.length()) ? prefix.size() : index;
         sideReading = null; focusedSyllable = -1; undo = null;
         refreshCandidates();
     }
@@ -915,8 +1018,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
 
     private List<String> sidebarReadings() {
         String raw = sidebarRaw();
-        List<String> result = new ArrayList<>(sequentialIndex < 0
-                ? Syllables.leadingReadings(raw) : Syllables.readings(raw, 0, null));
+        List<String> result = new ArrayList<>(Syllables.sidebarReadings(raw, sequentialIndex < 0));
         int start = composing.length() - raw.length();
         for (int i = result.size() - 1; i >= 0; i--)
             if (!fitsBreaks(start, result.get(i).length())) result.remove(i);
@@ -930,10 +1032,12 @@ public final class ImeService extends InputMethodService implements KeyboardView
     }
 
     private void lockReading(int index, String reading) {
-        if (index >= syllableRanges.size() || !Syllables.isSyllable(reading)) return;
+        boolean isFull = Syllables.isSyllable(reading);
+        if (index >= syllableRanges.size() || (!isFull && !Syllables.isInitial(reading))) return;
         int start = syllableRanges.get(index)[0];
         if (!fitsBreaks(start, reading.length())) return;
-        if (!composing.toString().startsWith(Syllables.code(reading), start)) return;
+        String readingCode = Syllables.code(reading);
+        if (readingCode == null || !composing.toString().startsWith(readingCode, start)) return;
         // A same-length change edits only this chip. Preserve the displayed
         // tail as well as explicit locks, so jiu→liu cannot turn jian into jiao.
         List<String> next = new ArrayList<>();
@@ -943,7 +1047,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
             next.add(s);
         }
         next.add(reading);
-        if (syllableTexts.get(index).length() == reading.length()) {
+        if (isFull && syllableTexts.get(index).length() == reading.length()) {
             for (int i = index + 1; i < syllableTexts.size(); i++) {
                 String s = syllableTexts.get(i);
                 if (!Syllables.isSyllable(s)) break;
@@ -1142,7 +1246,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
         } else if (nineKey && focusedSyllable >= 0 && focusedSyllable < syllableRanges.size()) {
             int[] range = syllableRanges.get(focusedSyllable);
             selectedReading = chips.get(focusedSyllable);
-            readings = Syllables.readings(composing.toString(), range[0], selectedReading);
+            readings = Syllables.readingsWithInitials(composing.toString(), range[0], selectedReading);
             focusedCandidates.addAll(engine.prefixAt(composing.toString(), range[1],
                     Dict.MODE_T9, lockedSyllables, compositionBreaks));
             showFocusedCandidates(wholePreview);
@@ -1214,8 +1318,12 @@ public final class ImeService extends InputMethodService implements KeyboardView
             keyboardView.setSyllables(chips);
             keyboardView.setReadings(readings, focusedSyllable, lockedSyllables.size(), selectedReading);
             keyboardView.setReadingProgress(sequentialIndex >= 0, Math.min(confirmedCount, lockedSyllables.size()));
+            String highlightSide = sideReading;
+            if (highlightSide == null && sequentialIndex >= 0 && sequentialIndex < lockedSyllables.size()) {
+                highlightSide = lockedSyllables.get(sequentialIndex);
+            }
             keyboardView.setSideReadings(nineKey && chinese && page == KeyboardView.PAGE_LETTERS
-                    ? sidebarReadings() : null, sideReading, sidebarRaw());
+                    ? sidebarReadings() : null, highlightSide, sidebarRaw());
             updateCompositionEditor();
         }
     }
@@ -1373,9 +1481,31 @@ public final class ImeService extends InputMethodService implements KeyboardView
         if (digits.isEmpty()) return chips;
         int used = 0;
         for (String s : lockedSyllables) {
-            if (!digits.startsWith(Syllables.code(s), used)) break;
-            chips.add(s);
-            used += s.length();
+            String sCode = Syllables.code(s);
+            if (sCode == null || !digits.startsWith(sCode, used)) break;
+            if (Syllables.isSyllable(s)) {
+                chips.add(s);
+                used += s.length();
+            } else {
+                // Trailing initial lock (e.g. "b"): expand to matching full syllable from top decode
+                // once more digits are typed (22642264 -> bang'bang), or show best matching prefix (bang'b / bang'ba).
+                String resolved = null;
+                int topOff = 0;
+                for (String ts : engine.lastTopSyllables()) {
+                    if (topOff == used && Syllables.isSyllable(ts) && ts.startsWith(s)
+                            && digits.startsWith(Syllables.code(ts), used)) {
+                        resolved = ts;
+                        break;
+                    }
+                    topOff += ts.length();
+                }
+                if (resolved == null) {
+                    resolved = Syllables.bestPrefixWithInitial(digits.substring(used), s);
+                }
+                chips.add(resolved);
+                used += resolved.length();
+                break;
+            }
         }
         int offset = 0;
         for (String s : engine.lastTopSyllables()) {
@@ -1662,12 +1792,18 @@ public final class ImeService extends InputMethodService implements KeyboardView
             clearLastCommittedWord();
             clearPredictions();
         }
-        if (!chinese && !englishPrefix.isEmpty()) {
+        if (!chinese) {
             InputConnection curIc = getCurrentInputConnection();
-            CharSequence before = curIc == null ? null : curIc.getTextBeforeCursor(englishPrefix.length(), 0);
-            if (newSelStart != newSelEnd || before == null || !englishPrefix.contentEquals(before)) {
-                clearEnglishSuggestions();
+            if (!englishPrefix.isEmpty()) {
+                CharSequence before = curIc == null ? null : curIc.getTextBeforeCursor(englishPrefix.length(), 0);
+                if (newSelStart != newSelEnd || before == null || !englishPrefix.contentEquals(before)) {
+                    clearEnglishSuggestions();
+                }
             }
+            if (newSelStart != oldSelStart || newSelEnd != oldSelEnd) {
+                autoShiftManualOverride = false;
+            }
+            updateAutoShift(curIc, true);
         }
         // user moved the cursor: drop the pending input so it cannot jump.
         // In 26-key Chinese mode composing stays strictly in the keyboard strip
@@ -1731,11 +1867,23 @@ public final class ImeService extends InputMethodService implements KeyboardView
         }
     }
 
+    private void syncPanelSkinBackdrop() {
+        if (panelSkinBackdrop == null) return;
+        boolean show = activePanel != null && panelSkinBackdrop.isSkinActive();
+        panelSkinBackdrop.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) {
+            panelSkinBackdrop.reload();
+        } else {
+            panelSkinBackdrop.syncLoop();
+        }
+    }
+
     private void showPanel(View panel) {
         closePanel();
         if (inputRoot == null) return;
         activePanel = panel;
         keyboardView.setVisibility(View.INVISIBLE); // retain the keyboard's measured height
+        syncPanelSkinBackdrop();
         android.widget.FrameLayout.LayoutParams params = new android.widget.FrameLayout.LayoutParams(-1, -1);
         params.topMargin = keyboardView.floatingHeight();
         inputRoot.addView(panel, params);
@@ -1748,6 +1896,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
         pasteHubBanner = null;
         if (inputRoot != null && activePanel != null) inputRoot.removeView(activePanel);
         activePanel = null;
+        syncPanelSkinBackdrop();
         if (keyboardView != null) keyboardView.setVisibility(View.VISIBLE);
     }
 
@@ -1764,19 +1913,25 @@ public final class ImeService extends InputMethodService implements KeyboardView
                         intent.putExtra("ratio", keyboardView.getWidth()
                                 / (float)(keyboardView.getHeight() - keyboardView.floatingHeight()));
                     startActivity(intent);
-                }, () -> keyboardView.reloadBackground(),
+                }, () -> {
+                    keyboardView.reloadBackground();
+                    syncPanelSkinBackdrop();
+                    applyKeyboardTheme(KeyboardTheme.load(this));
+                },
                 this::onAiRerankChanged, this::onFrequentHintChanged,
-                this::onKeepScreenOnChanged, this::onSelectOnMoveChanged));
+                this::onKeepScreenOnChanged, this::onSelectOnMoveChanged,
+                this::onAutoCapChanged));
     }
 
     private void applyKeyboardTheme(KeyboardTheme theme) {
         if (keyboardView != null) keyboardView.setTheme(theme);
         if (getWindow() == null || getWindow().getWindow() == null) return;
         android.view.Window window = getWindow().getWindow();
-        window.setNavigationBarColor(theme.background);
+        boolean dyn = ImePanels.isDynamicSkin(this);
+        window.setNavigationBarColor(dyn ? 0xFF0B101D : theme.background);
         if (android.os.Build.VERSION.SDK_INT >= 26) {
             int flags = window.getDecorView().getSystemUiVisibility();
-            if (theme.text() == 0xFF17232E) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            if (!dyn && theme.text() == 0xFF17232E) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             window.getDecorView().setSystemUiVisibility(flags);
         }
@@ -1889,6 +2044,8 @@ public final class ImeService extends InputMethodService implements KeyboardView
         keyboardView.setPage(page);
         refreshCandidates();
         closePanel();
+        autoShiftManualOverride = false;
+        updateAutoShift(getCurrentInputConnection(), false);
     }
 
     @Override public void onSegment() {
@@ -2416,12 +2573,15 @@ public final class ImeService extends InputMethodService implements KeyboardView
         b.setMinHeight(ImePanels.dp(this, 36));
         b.setMinimumHeight(ImePanels.dp(this, 36));
         b.setStateListAnimator(null);
+        boolean dyn = ImePanels.isDynamicSkin(this);
+        int ac = ImePanels.panelAccent(this, theme);
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(KeyboardTheme.blend(theme.surface(), theme.accent, 0.14f));
+        bg.setColor(dyn ? 0xC4151E30 : KeyboardTheme.blend(theme.surface(), theme.accent, 0.14f));
         bg.setCornerRadius(ImePanels.dp(this, 10));
-        bg.setStroke(ImePanels.dp(this, 1), KeyboardTheme.blend(theme.background, theme.accent, 0.42f));
+        bg.setStroke(ImePanels.dp(this, 1), dyn ? ((0x66 << 24) | (ac & 0x00FFFFFF))
+                : KeyboardTheme.blend(theme.background, theme.accent, 0.42f));
         b.setBackground(bg);
-        b.setTextColor(theme.accent);
+        b.setTextColor(ac);
         b.setOnClickListener(v -> {
             v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
             action.run();
@@ -2684,11 +2844,14 @@ public final class ImeService extends InputMethodService implements KeyboardView
         banner.setGravity(android.view.Gravity.CENTER);
         banner.setPadding(ImePanels.dp(this, 10), ImePanels.dp(this, 6), ImePanels.dp(this, 10), ImePanels.dp(this, 6));
         banner.setVisibility(View.GONE);
+        boolean dynHub = ImePanels.isDynamicSkin(this);
+        int hubAccent = ImePanels.panelAccent(this, theme);
+        int hubMuted = ImePanels.panelMuted(this, theme);
         android.graphics.drawable.GradientDrawable bannerBg = new android.graphics.drawable.GradientDrawable();
-        bannerBg.setColor(KeyboardTheme.blend(theme.background, theme.accent, theme.night ? 0.22f : 0.14f));
+        bannerBg.setColor(dynHub ? 0xC8151E30 : KeyboardTheme.blend(theme.background, theme.accent, theme.night ? 0.22f : 0.14f));
         bannerBg.setCornerRadius(ImePanels.dp(this, 8));
         banner.setBackground(bannerBg);
-        banner.setTextColor(theme.accent);
+        banner.setTextColor(hubAccent);
         android.widget.LinearLayout.LayoutParams bannerLp = new android.widget.LinearLayout.LayoutParams(-1, -2);
         bannerLp.setMargins(ImePanels.dp(this, 4), ImePanels.dp(this, 4), ImePanels.dp(this, 4), ImePanels.dp(this, 2));
         banner.setLayoutParams(bannerLp);
@@ -2710,7 +2873,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
                 boolean active = selectedTab[0] == i;
                 pages[i].setVisibility(active ? View.VISIBLE : View.GONE);
                 tabButtons[i].setText((active ? "● " : "") + tabNames[i]);
-                tabButtons[i].setTextColor(active ? theme.accent : theme.muted());
+                tabButtons[i].setTextColor(active ? hubAccent : hubMuted);
             }
         };
         for (int i = 0; i < 2; i++) {
@@ -2742,7 +2905,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
         if (pasteHubBanner != null) {
             KeyboardTheme theme = KeyboardTheme.load(this);
             pasteHubBanner.setText(message);
-            pasteHubBanner.setTextColor(theme.accent);
+            pasteHubBanner.setTextColor(ImePanels.panelAccent(this, theme));
             pasteHubBanner.setVisibility(View.VISIBLE);
             mainHandler.removeCallbacks(hidePasteHubBanner);
             mainHandler.postDelayed(hidePasteHubBanner, 2200L);

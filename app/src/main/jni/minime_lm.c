@@ -417,8 +417,8 @@ static void free_handle(LmHandle *m) {
  *     10: fc.w, 11: fc.s, 12: fc.b,
  *     13: out.w, 14: out.s, 15: out.b
  */
-JNIEXPORT jlong JNICALL
-Java_com_minime_ime_NeuralReranker_nativeCreate(
+static jlong JNICALL
+lm_create(
         JNIEnv *env, jclass clazz,
         jbyteArray jData, jint dataBase, jint dataLen,
         jint vocab, jint nLayer, jint nHead, jint nEmbd, jint maxCtx,
@@ -504,20 +504,20 @@ Java_com_minime_ime_NeuralReranker_nativeCreate(
     return (jlong)(uintptr_t)m;
 }
 
-JNIEXPORT void JNICALL
-Java_com_minime_ime_NeuralReranker_nativeDestroy(JNIEnv *env, jclass clazz, jlong handle) {
+static void JNICALL
+lm_destroy(JNIEnv *env, jclass clazz, jlong handle) {
     (void)env; (void)clazz;
     free_handle((LmHandle *)(uintptr_t)handle);
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_minime_ime_NeuralReranker_nativeHasNeon(JNIEnv *env, jclass clazz) {
+static jboolean JNICALL
+lm_has_neon(JNIEnv *env, jclass clazz) {
     (void)env; (void)clazz;
     return HAS_NEON ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT jdoubleArray JNICALL
-Java_com_minime_ime_NeuralReranker_nativeScoreBatch(
+static jdoubleArray JNICALL
+lm_score_batch(
         JNIEnv *env, jclass clazz, jlong handle,
         jintArray jCtx, jintArray jFlat, jintArray jCandOffs, jlong budgetMs) {
     (void)clazz;
@@ -576,4 +576,206 @@ Java_com_minime_ime_NeuralReranker_nativeScoreBatch(
     (*env)->ReleaseIntArrayElements(env, jFlat, flat, JNI_ABORT);
     (*env)->ReleaseIntArrayElements(env, jCandOffs, coffs, JNI_ABORT);
     return jOut;
+}
+
+#define M_X(c) ((unsigned char)((c) ^ 0x5Au))
+
+static void m_unmask(char *dst, const unsigned char *src, size_t n) {
+    for (size_t i = 0; i < n; i++) dst[i] = (char)(src[i] ^ 0x5Au);
+    dst[n] = '\0';
+}
+
+/*
+ * Native APK release-signature tamper check.
+ * Enforced in release builds (when MINIIME_CERT_BYTES is compiled in by build_apk.sh);
+ * passes through in local debug / JVM unit-test builds so development tests never break.
+ */
+static jboolean JNICALL
+lm_verify_app(JNIEnv *env, jclass clazz, jobject context) {
+    (void)clazz;
+#ifndef MINIIME_CERT_BYTES
+    (void)env; (void)context;
+    return JNI_TRUE;
+#else
+    if (!context) return JNI_FALSE;
+    static const unsigned char expected_cert[32] = { MINIIME_CERT_BYTES };
+    static const unsigned char pkg_enc[] = {
+        M_X('c'),M_X('o'),M_X('m'),M_X('.'),M_X('m'),M_X('i'),M_X('n'),M_X('i'),
+        M_X('m'),M_X('e'),M_X('.'),M_X('i'),M_X('m'),M_X('e')
+    };
+    char expected_pkg[sizeof(pkg_enc) + 1];
+    m_unmask(expected_pkg, pkg_enc, sizeof(pkg_enc));
+
+    jclass ctxCls = (*env)->GetObjectClass(env, context);
+    if (!ctxCls) return JNI_FALSE;
+    jmethodID getPkgId = (*env)->GetMethodID(env, ctxCls, "getPackageName", "()Ljava/lang/String;");
+    jmethodID getPmId = (*env)->GetMethodID(env, ctxCls, "getPackageManager", "()Landroid/content/pm/PackageManager;");
+    if (!getPkgId || !getPmId) { (*env)->ExceptionClear(env); return JNI_FALSE; }
+
+    jstring jPkg = (jstring)(*env)->CallObjectMethod(env, context, getPkgId);
+    if ((*env)->ExceptionCheck(env) || !jPkg) { (*env)->ExceptionClear(env); return JNI_FALSE; }
+    const char *pkgChars = (*env)->GetStringUTFChars(env, jPkg, NULL);
+    int pkgOk = (pkgChars != NULL && strcmp(pkgChars, expected_pkg) == 0);
+    if (pkgChars) (*env)->ReleaseStringUTFChars(env, jPkg, pkgChars);
+    if (!pkgOk) return JNI_FALSE;
+
+    jobject pm = (*env)->CallObjectMethod(env, context, getPmId);
+    if ((*env)->ExceptionCheck(env) || !pm) { (*env)->ExceptionClear(env); return JNI_FALSE; }
+    jclass pmCls = (*env)->GetObjectClass(env, pm);
+    jmethodID getPiId = (*env)->GetMethodID(
+            env, pmCls, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;");
+    if (!getPiId) { (*env)->ExceptionClear(env); return JNI_FALSE; }
+
+    /* Try API 28+ GET_SIGNING_CERTIFICATES (0x08000000), fall back to GET_SIGNATURES (64). */
+    jobjectArray sigs = NULL;
+    jobject pi = (*env)->CallObjectMethod(env, pm, getPiId, jPkg, (jint)0x08000000);
+    if (!(*env)->ExceptionCheck(env) && pi) {
+        jclass piCls = (*env)->GetObjectClass(env, pi);
+        jfieldID siFid = (*env)->GetFieldID(env, piCls, "signingInfo", "Landroid/content/pm/SigningInfo;");
+        if (siFid) {
+            jobject si = (*env)->GetObjectField(env, pi, siFid);
+            if (si) {
+                jclass siCls = (*env)->GetObjectClass(env, si);
+                jmethodID getApkSigners = (*env)->GetMethodID(
+                        env, siCls, "getApkContentsSigners", "()[Landroid/content/pm/Signature;");
+                if (getApkSigners) {
+                    sigs = (jobjectArray)(*env)->CallObjectMethod(env, si, getApkSigners);
+                }
+            }
+        }
+    }
+    (*env)->ExceptionClear(env);
+
+    if (!sigs) {
+        pi = (*env)->CallObjectMethod(env, pm, getPiId, jPkg, (jint)64);
+        if (!(*env)->ExceptionCheck(env) && pi) {
+            jclass piCls = (*env)->GetObjectClass(env, pi);
+            jfieldID sigsFid = (*env)->GetFieldID(env, piCls, "signatures", "[Landroid/content/pm/Signature;");
+            if (sigsFid) sigs = (jobjectArray)(*env)->GetObjectField(env, pi, sigsFid);
+        }
+        (*env)->ExceptionClear(env);
+    }
+    if (!sigs) return JNI_FALSE;
+
+    jclass mdCls = (*env)->FindClass(env, "java/security/MessageDigest");
+    if (!mdCls) { (*env)->ExceptionClear(env); return JNI_FALSE; }
+    jmethodID mdInstId = (*env)->GetStaticMethodID(
+            env, mdCls, "getInstance", "(Ljava/lang/String;)Ljava/security/MessageDigest;");
+    jmethodID mdDigestId = (*env)->GetMethodID(env, mdCls, "digest", "([B)[B");
+    jstring jSha = (*env)->NewStringUTF(env, "SHA-256");
+    jobject md = (*env)->CallStaticObjectMethod(env, mdCls, mdInstId, jSha);
+    if ((*env)->ExceptionCheck(env) || !md) { (*env)->ExceptionClear(env); return JNI_FALSE; }
+
+    jsize nSigs = (*env)->GetArrayLength(env, sigs);
+    jboolean matched = JNI_FALSE;
+    for (jsize i = 0; i < nSigs && !matched; i++) {
+        jobject sig = (*env)->GetObjectArrayElement(env, sigs, i);
+        if (!sig) continue;
+        jclass sigCls = (*env)->GetObjectClass(env, sig);
+        jmethodID toBytesId = (*env)->GetMethodID(env, sigCls, "toByteArray", "()[B");
+        if (!toBytesId) continue;
+        jbyteArray rawCert = (jbyteArray)(*env)->CallObjectMethod(env, sig, toBytesId);
+        if ((*env)->ExceptionCheck(env) || !rawCert) { (*env)->ExceptionClear(env); continue; }
+        jbyteArray digest = (jbyteArray)(*env)->CallObjectMethod(env, md, mdDigestId, rawCert);
+        if ((*env)->ExceptionCheck(env) || !digest) { (*env)->ExceptionClear(env); continue; }
+        if ((*env)->GetArrayLength(env, digest) == 32) {
+            jbyte buf[32];
+            (*env)->GetByteArrayRegion(env, digest, 0, 32, buf);
+            unsigned char diff = 0;
+            for (int k = 0; k < 32; k++) {
+                diff |= (unsigned char)((unsigned char)buf[k] ^ (unsigned char)(expected_cert[k] ^ 0x5Au));
+            }
+            if (diff == 0) matched = JNI_TRUE;
+        }
+    }
+    return matched;
+#endif
+}
+
+#ifndef MINIIME_ASSET_K0
+#define MINIIME_ASSET_K0 (0x7B3E91C4D208F6A1ULL ^ 0xA55A5AA5A55A5AA5ULL)
+#endif
+#ifndef MINIIME_ASSET_K1
+#define MINIIME_ASSET_K1 (0x4D82F05A19C7E3B6ULL ^ 0x3C3CC3C33C3CC3C3ULL)
+#endif
+
+static inline uint64_t sm64_next(uint64_t *state) {
+    uint64_t z = (*state += 0x9E3779B97F4A7C15ULL);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+/*
+ * Fast in-place native keystream unmasking (~2+ GB/s on ARM64).
+ * Master key (K0, K1) is injected per build via compile-time XOR macros and never stored plain.
+ */
+static void JNICALL
+lm_unmask_asset(JNIEnv *env, jclass clazz, jbyteArray jBuf, jint off, jint len, jlong salt) {
+    (void)clazz;
+    if (!jBuf || off < 0 || len <= 0) return;
+    jsize total = (*env)->GetArrayLength(env, jBuf);
+    if (off + len > total) return;
+
+    jbyte *raw = (*env)->GetPrimitiveArrayCritical(env, jBuf, NULL);
+    if (!raw) return;
+    unsigned char *p = (unsigned char *)(raw + off);
+
+    uint64_t k0 = (uint64_t)MINIIME_ASSET_K0 ^ 0xA55A5AA5A55A5AA5ULL;
+    uint64_t k1 = (uint64_t)MINIIME_ASSET_K1 ^ 0x3C3CC3C33C3CC3C3ULL;
+    uint64_t state = k0 ^ (uint64_t)salt ^ (k1 * 0x9E3779B97F4A7C15ULL);
+
+    int i = 0;
+    while (i + 8 <= len) {
+        uint64_t ks = sm64_next(&state);
+        p[i + 0] ^= (unsigned char)(ks & 0xFFu);
+        p[i + 1] ^= (unsigned char)((ks >> 8) & 0xFFu);
+        p[i + 2] ^= (unsigned char)((ks >> 16) & 0xFFu);
+        p[i + 3] ^= (unsigned char)((ks >> 24) & 0xFFu);
+        p[i + 4] ^= (unsigned char)((ks >> 32) & 0xFFu);
+        p[i + 5] ^= (unsigned char)((ks >> 40) & 0xFFu);
+        p[i + 6] ^= (unsigned char)((ks >> 48) & 0xFFu);
+        p[i + 7] ^= (unsigned char)((ks >> 56) & 0xFFu);
+        i += 8;
+    }
+    if (i < len) {
+        uint64_t ks = sm64_next(&state);
+        for (int b = 0; i < len; i++, b += 8) {
+            p[i] ^= (unsigned char)((ks >> b) & 0xFFu);
+        }
+    }
+    (*env)->ReleasePrimitiveArrayCritical(env, jBuf, raw, 0);
+}
+
+__attribute__((visibility("default")))
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+    (void)reserved;
+    JNIEnv *env = NULL;
+    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK || !env) {
+        return JNI_ERR;
+    }
+    static const unsigned char cls_enc[] = {
+        M_X('c'),M_X('o'),M_X('m'),M_X('/'),M_X('m'),M_X('i'),M_X('n'),M_X('i'),
+        M_X('m'),M_X('e'),M_X('/'),M_X('i'),M_X('m'),M_X('e'),M_X('/'),
+        M_X('N'),M_X('e'),M_X('u'),M_X('r'),M_X('a'),M_X('l'),M_X('R'),M_X('e'),
+        M_X('r'),M_X('a'),M_X('n'),M_X('k'),M_X('e'),M_X('r')
+    };
+    char cls_name[sizeof(cls_enc) + 1];
+    m_unmask(cls_name, cls_enc, sizeof(cls_enc));
+
+    jclass cls = (*env)->FindClass(env, cls_name);
+    if (!cls) return JNI_ERR;
+
+    static const JNINativeMethod methods[] = {
+        { "nativeCreate", "([BIIIIIII[I)J", (void *)lm_create },
+        { "nativeDestroy", "(J)V", (void *)lm_destroy },
+        { "nativeHasNeon", "()Z", (void *)lm_has_neon },
+        { "nativeScoreBatch", "(J[I[I[IJ)[D", (void *)lm_score_batch },
+        { "nativeVerifyApp", "(Ljava/lang/Object;)Z", (void *)lm_verify_app },
+        { "nativeUnmaskAsset", "([BIIJ)V", (void *)lm_unmask_asset }
+    };
+    if ((*env)->RegisterNatives(env, cls, methods, (jint)(sizeof(methods) / sizeof(methods[0]))) != JNI_OK) {
+        return JNI_ERR;
+    }
+    return JNI_VERSION_1_6;
 }

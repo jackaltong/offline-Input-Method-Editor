@@ -121,9 +121,12 @@ final class CursorPadView extends View {
         float outerR = outerRadius();
         float innerR = centerRadius();
 
+        boolean dyn = DynamicSkinRenderer.isEnabled(DynamicSkinRenderer.currentId(getContext()));
+        int fg = dyn ? 0xFFF2F6FC : theme.text();
+        int accent = dyn ? theme.accentOnDark() : theme.accent;
         // 1. Outer circular disc
-        int discBg = theme.surface();
-        int borderColor = KeyboardTheme.blend(theme.background, theme.accent, 0.24f);
+        int discBg = dyn ? 0xC4151E30 : theme.surface();
+        int borderColor = dyn ? 0x38FFFFFF : KeyboardTheme.blend(theme.background, theme.accent, 0.24f);
         fillPaint.setColor(discBg);
         canvas.drawCircle(cx, cy, outerR, fillPaint);
         strokePaint.setStrokeWidth(1.2f * density);
@@ -139,13 +142,14 @@ final class CursorPadView extends View {
             else startAngle = 135f;
             ringRect.set(cx - outerR + density, cy - outerR + density,
                     cx + outerR - density, cy + outerR - density);
-            fillPaint.setColor(KeyboardTheme.blend(discBg, theme.accent, 0.26f));
+            fillPaint.setColor(dyn ? ((0x4A << 24) | (accent & 0x00FFFFFF))
+                    : KeyboardTheme.blend(discBg, accent, 0.26f));
             canvas.drawArc(ringRect, startAngle, 90f, true, fillPaint);
         }
 
         // 3. Subtle diagonal sector dividers on the outer ring
         strokePaint.setStrokeWidth(1f * density);
-        strokePaint.setColor(KeyboardTheme.blend(discBg, theme.text(), 0.08f));
+        strokePaint.setColor(dyn ? 0x22FFFFFF : KeyboardTheme.blend(discBg, fg, 0.08f));
         float dIn = innerR + 4 * density;
         float dOut = outerR - 6 * density;
         float k = 0.70710678f;
@@ -159,38 +163,45 @@ final class CursorPadView extends View {
         // 4. Crisp vector directional chevrons (^ v < >)
         float arrowDist = (innerR + outerR) * 0.51f;
         float sz = Math.max(5.5f * density, outerR * 0.085f);
-        drawChevron(canvas, cx, cy - arrowDist, sz, DIR_UP, activeDir == DIR_UP);
-        drawChevron(canvas, cx, cy + arrowDist, sz, DIR_DOWN, activeDir == DIR_DOWN);
-        drawChevron(canvas, cx - arrowDist, cy, sz, DIR_LEFT, activeDir == DIR_LEFT);
-        drawChevron(canvas, cx + arrowDist, cy, sz, DIR_RIGHT, activeDir == DIR_RIGHT);
+        drawChevron(canvas, cx, cy - arrowDist, sz, DIR_UP, activeDir == DIR_UP, fg, accent);
+        drawChevron(canvas, cx, cy + arrowDist, sz, DIR_DOWN, activeDir == DIR_DOWN, fg, accent);
+        drawChevron(canvas, cx - arrowDist, cy, sz, DIR_LEFT, activeDir == DIR_LEFT, fg, accent);
+        drawChevron(canvas, cx + arrowDist, cy, sz, DIR_RIGHT, activeDir == DIR_RIGHT, fg, accent);
 
         // 5. Center joystick socket shadow
-        fillPaint.setColor(KeyboardTheme.blend(theme.background, discBg, 0.35f));
+        fillPaint.setColor(dyn ? 0xAA0B101D : KeyboardTheme.blend(theme.background, discBg, 0.35f));
         canvas.drawCircle(cx, cy, innerR + 2f * density, fillPaint);
 
         // 6. Draggable center joystick knob
         float kx = cx + knobOffsetX;
         float ky = cy + knobOffsetY;
         boolean accentKnob = selectionActive || autoSelectSetting;
-        int knobColor = accentKnob
-                ? KeyboardTheme.blend(discBg, theme.accent, 0.28f)
-                : KeyboardTheme.blend(discBg, theme.text(), touchingCenter ? 0.14f : 0.06f);
+        int knobColor;
+        if (dyn) {
+            knobColor = accentKnob ? KeyboardTheme.blend(0xFF151E30, accent, 0.30f)
+                    : (touchingCenter ? 0xE025344E : 0xD81B273D);
+        } else {
+            knobColor = accentKnob
+                    ? KeyboardTheme.blend(discBg, accent, 0.28f)
+                    : KeyboardTheme.blend(discBg, fg, touchingCenter ? 0.14f : 0.06f);
+        }
         fillPaint.setColor(knobColor);
         canvas.drawCircle(kx, ky, innerR - 1.5f * density, fillPaint);
         strokePaint.setStrokeWidth((accentKnob ? 1.8f : 1.2f) * density);
-        strokePaint.setColor(accentKnob ? theme.accent : KeyboardTheme.blend(discBg, theme.accent, 0.32f));
+        strokePaint.setColor(accentKnob ? accent : (dyn ? 0x44FFFFFF : KeyboardTheme.blend(discBg, accent, 0.32f)));
         canvas.drawCircle(kx, ky, innerR - 1.5f * density, strokePaint);
 
         // Center label ("选择" / "选字中") + tiny subtle icon bar
-        textPaint.setColor(accentKnob ? theme.accent : theme.text());
+        textPaint.setColor(accentKnob ? accent : fg);
         textPaint.setTextSize((accentKnob ? 12.5f : 13.5f) * density);
         String label = accentKnob ? "选字中" : "选择";
         float textY = ky - (textPaint.ascent() + textPaint.descent()) * 0.5f;
         canvas.drawText(label, kx, textY, textPaint);
     }
 
-    private void drawChevron(Canvas canvas, float cx, float cy, float sz, int dir, boolean active) {
-        arrowPaint.setColor(active ? theme.accent : theme.text());
+    private void drawChevron(Canvas canvas, float cx, float cy, float sz, int dir, boolean active,
+                             int fg, int accent) {
+        arrowPaint.setColor(active ? accent : fg);
         arrowPath.reset();
         if (dir == DIR_UP) {
             arrowPath.moveTo(cx - sz, cy + sz * 0.45f);

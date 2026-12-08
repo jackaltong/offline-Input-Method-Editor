@@ -52,8 +52,8 @@ import javax.crypto.spec.GCMParameterSpec;
  */
 public final class VaultActivity extends Activity {
 
-    private static final String KEYSTORE_PROVIDER = "AndroidKeyStore";
-    private static final String KEY_ALIAS = "minime_vault_kek_v1";
+    private static final String KEYSTORE_PROVIDER = AppStrings.KEYSTORE_PROVIDER;
+    private static final String KEY_ALIAS = AppStrings.VAULT_KEY_ALIAS;
 
     private KeyboardTheme theme;
     private VaultStore store;
@@ -207,7 +207,7 @@ public final class VaultActivity extends Activity {
         Cipher cipher;
         try {
             SecretKey kek = getOrCreateKek();
-            cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher = Cipher.getInstance(AppStrings.CIPHER_AES_GCM);
             if (initializing) {
                 cipher.init(Cipher.ENCRYPT_MODE, kek);
             } else {

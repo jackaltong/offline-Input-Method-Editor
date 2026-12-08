@@ -106,16 +106,16 @@ final class AnimatedSwitchView extends View {
         float r = (h - pad * 2f) * 0.5f;
         trackRect.set(pad, pad, w - pad, h - pad);
 
+        boolean darkSurface = theme.night
+                || DynamicSkinRenderer.isEnabled(DynamicSkinRenderer.currentId(getContext()));
         // OFF track: clean subtle pill with visible border; ON track: vivid solid accent fill
-        int offFill = theme.night ? KeyboardTheme.blend(theme.background, Color.WHITE, 0.05f) : Color.WHITE;
-        int onFill = theme.accent;
+        int offFill = darkSurface ? 0xCC1E283B : Color.WHITE;
+        int onFill = darkSurface ? theme.accentOnDark() : theme.accent;
         trackPaint.setColor(blendColor(offFill, onFill, progress));
         canvas.drawRoundRect(trackRect, r, r, trackPaint);
 
         if (progress < 0.98f) {
-            int offStroke = theme.night
-                    ? KeyboardTheme.blend(theme.background, Color.WHITE, 0.28f)
-                    : 0xFFD0D5DD;
+            int offStroke = darkSurface ? 0x66FFFFFF : 0xFFD0D5DD;
             int alpha = Math.round((1f - progress) * Color.alpha(offStroke));
             strokePaint.setStrokeWidth(1.5f * density);
             strokePaint.setColor((alpha << 24) | (offStroke & 0x00FFFFFF));
@@ -130,9 +130,7 @@ final class AnimatedSwitchView extends View {
         float cx = minCx + (maxCx - minCx) * progress;
         float cy = h * 0.5f;
 
-        int offThumb = theme.night
-                ? KeyboardTheme.blend(theme.background, Color.WHITE, 0.52f)
-                : 0xFFC5CBD3;
+        int offThumb = darkSurface ? 0xFFCBD5E1 : 0xFFC5CBD3;
         int onThumb = Color.WHITE;
         thumbPaint.setColor(blendColor(offThumb, onThumb, progress));
         canvas.drawCircle(cx, cy, thumbR, thumbPaint);

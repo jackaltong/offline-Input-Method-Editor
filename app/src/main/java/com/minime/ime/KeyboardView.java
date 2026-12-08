@@ -37,6 +37,7 @@ public final class KeyboardView extends View {
         void onSpace();
 
         void onModeToggle();
+        default void onShiftManualChange(int newShift) {}
 
         void onLayoutToggle();
         default void onKeyboardPicker() { onLayoutToggle(); }
@@ -359,6 +360,8 @@ public final class KeyboardView extends View {
         setTheme(KeyboardTheme.load(context));
         reloadBackground();
     }
+
+    DynamicSkinRenderer dynamicSkin() { return dynamicSkin; }
 
     public void reloadBackground() {
         android.graphics.Bitmap old = backgroundImage;
@@ -786,6 +789,18 @@ public final class KeyboardView extends View {
         shift = 0;
         sideScroll = 0;
         sideRects.clear();
+        buildKeys();
+        requestLayout();
+        invalidate();
+    }
+
+    /** Updates Shift state automatically without ever overriding user Caps Lock (shift == 2). */
+    public void setAutoShift(int targetShift, boolean allowCapsLock) {
+        if (chinese || page != PAGE_LETTERS) return;
+        if (!allowCapsLock && shift == 2) return;
+        if (targetShift < 0 || targetShift > 2) return;
+        if (shift == targetShift) return;
+        shift = targetShift;
         buildKeys();
         requestLayout();
         invalidate();
@@ -1286,7 +1301,7 @@ public final class KeyboardView extends View {
         }
         float top = barHeight;
         float bottom = barHeight + stripHeight;
-        chipBgPaint.setColor(theme.background);
+        chipBgPaint.setColor(dynamicSkin.isActive() ? 0xCC0E1524 : theme.background);
         canvas.drawRect(0, top, getWidth(), bottom, chipBgPaint);
 
         if (syllables.isEmpty()) {
@@ -2238,6 +2253,7 @@ public final class KeyboardView extends View {
                 shift = shift == 2 ? 0 : shift == 1 && now - lastShift < 400 ? 2 : shift == 0 ? 1 : 0;
                 lastShift = now;
                 buildKeys(); requestLayout();
+                listener.onShiftManualChange(shift);
                 break;
             case KEY_PAGE:
                 listener.onPage(k.ch);

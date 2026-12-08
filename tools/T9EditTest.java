@@ -80,6 +80,58 @@ public final class T9EditTest {
                 check("shurufa".equals(e.keyForCandidate("输入法")), "Real reading: " + typed);
             }
             check(e.candidatesT9("64426", 12).get(0).equals("你好"), "Normal exact input retains first choice");
+
+            // T9 locked-syllable sidebar readings must retain ALL initials (2..9 & digraphs)
+            // after locking the first syllable (fixes bang'a missing 'b'/'c' on 22642).
+            check(Syllables.sidebarReadings("2", false).equals(Arrays.asList("a", "b", "c")),
+                    "Sidebar after lock on '2' must show a, b, c: " + Syllables.sidebarReadings("2", false));
+            check(Syllables.sidebarReadings("3", false).equals(Arrays.asList("e", "d", "f")),
+                    "Sidebar after lock on '3' must show e, d, f");
+            check(Syllables.sidebarReadings("4", false).equals(Arrays.asList("g", "h")),
+                    "Sidebar after lock on '4' must show g, h");
+            check(Syllables.sidebarReadings("5", false).equals(Arrays.asList("j", "k", "l")),
+                    "Sidebar after lock on '5' must show j, k, l");
+            check(Syllables.sidebarReadings("6", false).equals(Arrays.asList("o", "m", "n")),
+                    "Sidebar after lock on '6' must show o, m, n");
+            check(Syllables.sidebarReadings("7", false).equals(Arrays.asList("p", "q", "r", "s")),
+                    "Sidebar after lock on '7' must show p, q, r, s");
+            check(Syllables.sidebarReadings("8", false).equals(Arrays.asList("t")),
+                    "Sidebar after lock on '8' must show t");
+            check(Syllables.sidebarReadings("9", false).equals(Arrays.asList("w", "x", "y", "z")),
+                    "Sidebar after lock on '9' must show w, x, y, z");
+            check(Syllables.sidebarReadings("24", false).contains("ch")
+                            && Syllables.sidebarReadings("74", false).contains("sh")
+                            && Syllables.sidebarReadings("94", false).contains("zh"),
+                    "Sidebar after lock retains ch/sh/zh digraph initials");
+            check("b".equals(Syllables.bestPrefixWithInitial("2", "b"))
+                            && "ba".equals(Syllables.bestPrefixWithInitial("22", "b"))
+                            && "bang".equals(Syllables.bestPrefixWithInitial("2264", "b")),
+                    "bestPrefixWithInitial expands progressive b->ba->bang");
+            check(Syllables.editingCells("22642", Arrays.asList("bang", "b"), null)
+                            .equals(Arrays.asList("b", "a", "n", "g", "b")),
+                    "editingCells renders bang'b when initial 'b' is locked");
+
+            // Locked syllable + trailing initial decoding (bang'b -> 棒棒, bang'm -> 帮忙, etc.)
+            List<String> bangB = e.candidates("22642", 12, Dict.MODE_T9, Arrays.asList("bang", "b"));
+            check(bangB.contains("棒棒") && bangB.contains("帮帮") && !bangB.contains("棒啊"),
+                    "22642 with [bang, b] must surface 棒棒/帮帮 and exclude 棒啊: " + bangB);
+            List<String> bangBa = e.candidates("226422", 12, Dict.MODE_T9, Arrays.asList("bang", "b"));
+            check(!bangBa.contains("棒啊"), "226422 with [bang, b] must not leak 棒啊: " + bangBa);
+            List<String> bangBang = e.candidates("22642264", 12, Dict.MODE_T9, Arrays.asList("bang", "b"));
+            check(bangBang.contains("棒棒") && bangBang.contains("帮帮"),
+                    "22642264 with [bang, b] retains 棒棒/帮帮: " + bangBang);
+            List<String> bangM = e.candidates("22646", 12, Dict.MODE_T9, Arrays.asList("bang", "m"));
+            check(!bangM.isEmpty() && "帮忙".equals(bangM.get(0)),
+                    "22646 with [bang, m] must rank 帮忙 #1 (not 帮姆): " + bangM);
+            List<String> bangZh = e.candidates("226494", 12, Dict.MODE_T9, Arrays.asList("bang", "zh"));
+            check(!bangZh.isEmpty() && "帮助".equals(bangZh.get(0)),
+                    "226494 with [bang, zh] must rank 帮助 #1: " + bangZh);
+            List<String> niH = e.candidates("644", 12, Dict.MODE_T9, Arrays.asList("ni", "h"));
+            check(!niH.isEmpty() && "你好".equals(niH.get(0)),
+                    "644 with [ni, h] must rank 你好 #1: " + niH);
+            List<String> beiJ = e.candidates("2345", 12, Dict.MODE_T9, Arrays.asList("bei", "j"));
+            check(!beiJ.isEmpty() && "北京".equals(beiJ.get(0)),
+                    "2345 with [bei, j] must rank 北京 #1: " + beiJ);
         }
         System.out.println("T9EditTest PASS: " + checks + " checks");
     }

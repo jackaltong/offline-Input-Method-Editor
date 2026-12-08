@@ -283,6 +283,7 @@ public final class T9Corrector {
         int editKeep = n > 28 ? 8 : EDGE_EDIT_KEEP;
 
         boolean hasLocks = locks != null && !locks.isEmpty();
+        boolean hasTrailingInit = false;
         int lockLen = 0;
         int[] lockEnds = null;
         String[] lockCodes = null;
@@ -293,6 +294,13 @@ public final class T9Corrector {
                 String code = Syllables.code(s);
                 if (code == null || lockLen + code.length() > n) return Collections.emptyList();
                 if (!input.regionMatches(lockLen, code, 0, code.length())) return Collections.emptyList();
+                if (!Syllables.isSyllable(s)) {
+                    // Trailing initial lock (e.g. ["bang", "b"]): do not freeze a 1-digit syllable edge;
+                    // PinyinEngine.allowed() enforces startsWith(s) on any full syllable starting at lockLen.
+                    if (lockLen + code.length() >= n) return Collections.emptyList();
+                    hasTrailingInit = true;
+                    break;
+                }
                 lockEnds[lockLen] = lockLen + code.length();
                 lockCodes[lockLen] = code;
                 lockLen += code.length();
@@ -362,7 +370,7 @@ public final class T9Corrector {
             }
             if (hasLocks && s < lockLen && lockEnds[s] == 0) continue;
             int maxE = Math.min(n, s + maxSpan);
-            boolean needLockFilter = hasLocks && s < lockLen;
+            boolean needLockFilter = hasLocks && (s < lockLen || (hasTrailingInit && s == lockLen));
             for (int e = s + 1; e <= maxE; e++) {
                 String sub = input.substring(s, e);
                 if (!cachedHasPrefix(dict, prefixCache, sub)) break;

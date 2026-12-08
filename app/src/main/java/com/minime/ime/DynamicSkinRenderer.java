@@ -297,11 +297,11 @@ final class DynamicSkinRenderer {
         artW = width;
         artH = height;
         if (appContext == null) return;
-        String asset = SKIN_CHRISTMAS_GOLD.equals(skinId) ? "skins/christmas_gold.jpg"
-                : SKIN_CHRISTMAS_PINK.equals(skinId) ? "skins/christmas_pink.jpg"
-                : "skins/christmas_classic.jpg";
+        String asset = SKIN_CHRISTMAS_GOLD.equals(skinId) ? AppStrings.SKIN_GOLD
+                : SKIN_CHRISTMAS_PINK.equals(skinId) ? AppStrings.SKIN_PINK
+                : AppStrings.SKIN_CLASSIC;
         Bitmap art = null;
-        try (InputStream in = appContext.getAssets().open(asset)) {
+        try (InputStream in = AssetCodec.open(appContext.getAssets().open(asset), asset)) {
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
             art = BitmapFactory.decodeStream(in, null, opts);

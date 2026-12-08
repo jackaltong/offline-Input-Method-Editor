@@ -45,12 +45,13 @@ public final class QuickReplyActivity extends Activity {
         store = new QuickReplyStore(getFilesDir());
         store.load();
 
-        int bg = theme.background;
-        int surface = theme.surface();
-        int fg = theme.text();
-        int muted = theme.muted();
-        int accent = theme.accent;
-        int border = KeyboardTheme.blend(surface, fg, theme.night ? 0.14f : 0.12f);
+        boolean dyn = ImePanels.isDynamicSkin(this);
+        int bg = dyn ? android.graphics.Color.TRANSPARENT : theme.background;
+        int surface = dyn ? 0xC4151E30 : theme.surface();
+        int fg = dyn ? 0xFFF2F6FC : theme.text();
+        int muted = dyn ? 0xFFAAB8CC : theme.muted();
+        int accent = dyn ? theme.accentOnDark() : theme.accent;
+        int border = dyn ? 0x33FFFFFF : KeyboardTheme.blend(surface, fg, theme.night ? 0.14f : 0.12f);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -176,12 +177,26 @@ public final class QuickReplyActivity extends Activity {
         scroll.addView(listContainer);
         root.addView(scroll);
 
-        setContentView(root);
-        getWindow().setStatusBarColor(bg);
-        getWindow().setNavigationBarColor(bg);
-        if (android.os.Build.VERSION.SDK_INT >= 23) {
-            getWindow().getDecorView().setSystemUiVisibility(
-                    theme.text() == 0xFF17232E ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0);
+        if (dyn) {
+            android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+            DynamicSkinBackdropView skinView = new DynamicSkinBackdropView(this);
+            skinView.setVeilColor(0x52080D18);
+            frame.addView(skinView, new android.widget.FrameLayout.LayoutParams(-1, -1));
+            frame.addView(root, new android.widget.FrameLayout.LayoutParams(-1, -1));
+            setContentView(frame);
+            getWindow().setStatusBarColor(0xFF0B101D);
+            getWindow().setNavigationBarColor(0xFF0B101D);
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                getWindow().getDecorView().setSystemUiVisibility(0);
+            }
+        } else {
+            setContentView(root);
+            getWindow().setStatusBarColor(bg);
+            getWindow().setNavigationBarColor(bg);
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                getWindow().getDecorView().setSystemUiVisibility(
+                        theme.text() == 0xFF17232E ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0);
+            }
         }
 
         String preEdit = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_REPLY_ID);
@@ -239,9 +254,10 @@ public final class QuickReplyActivity extends Activity {
     private void renderList() {
         listContainer.removeAllViews();
         List<QuickReplyStore.Entry> entries = store.entries();
-        int surface = theme.surface();
-        int fg = theme.text();
-        int muted = theme.muted();
+        boolean dyn = ImePanels.isDynamicSkin(this);
+        int surface = dyn ? 0xC4151E30 : theme.surface();
+        int fg = dyn ? 0xFFF2F6FC : theme.text();
+        int muted = dyn ? 0xFFAAB8CC : theme.muted();
         int accent = theme.accent;
         int border = KeyboardTheme.blend(surface, fg, theme.night ? 0.14f : 0.12f);
 

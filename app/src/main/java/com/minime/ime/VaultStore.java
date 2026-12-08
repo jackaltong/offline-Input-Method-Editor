@@ -35,7 +35,7 @@ public final class VaultStore {
     private static final int GCM_TAG_BITS = 128;
     public static final int DEK_LEN = 32;
 
-    public static final String DATA_FILE = "vault.enc";
+    public static final String DATA_FILE = AppStrings.VAULT_DATA_FILE;
     public static final String KEY_FILE = "vault.key";
 
     private static final SecureRandom RNG = new SecureRandom();
@@ -188,7 +188,7 @@ public final class VaultStore {
         try {
             byte[] iv = new byte[GCM_IV_LEN];
             RNG.nextBytes(iv);
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            Cipher cipher = Cipher.getInstance(AppStrings.CIPHER_AES_GCM);
             cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(dek, "AES"), new GCMParameterSpec(GCM_TAG_BITS, iv));
             cipher.updateAAD(DATA_AAD);
             byte[] ct = cipher.doFinal(plain);
@@ -212,7 +212,7 @@ public final class VaultStore {
             throw new IOException("corrupt vault data");
         }
         byte[] iv = Arrays.copyOfRange(raw, DATA_MAGIC.length, DATA_MAGIC.length + GCM_IV_LEN);
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        Cipher cipher = Cipher.getInstance(AppStrings.CIPHER_AES_GCM);
         cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(dek, "AES"), new GCMParameterSpec(GCM_TAG_BITS, iv));
         cipher.updateAAD(DATA_AAD);
         byte[] plain = cipher.doFinal(raw, DATA_MAGIC.length + GCM_IV_LEN,

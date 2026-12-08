@@ -16,7 +16,12 @@ public final class PinyinEngine {
     // corresponding log normalization to keep concatenated paths comparable.
     static final double WORD_PENALTY = Math.log(100000000.0);
     private static final double FUZZY_PENALTY = 3.0;
+    private static final double FUZZY_RARE_EXTRA = 8.5;
+    private static final double FUZZY_SENTENCE_PENALTY = 5.5;
     private static final double TYPO_PENALTY = 5.0;
+    private static final String TRAILING_CLAUSE_FUNC = "与于之以而则亦但其虽若因且即乃遂仍尚既并或及将把被使令属非";
+    private static final String LEADING_BOUND_PARTICLE = "们呢吧吗嘛呀哇呐";
+    private static final String NOMINAL_HEAD_SUFFIXES = "证部室馆店厂局院站器单卡费书表群率壳员官师券票";
     private static final double INIT_CONSONANT_PENALTY = 2.2;
     private static final double INIT_DIGRAPH_PENALTY = 1.6;
     private static final double INIT_VOWEL_PENALTY = 4.2;
@@ -149,7 +154,8 @@ public final class PinyinEngine {
 
     boolean hasExplicitTransition(String prevWord, String currWord) {
         if (prevWord == null || prevWord.isEmpty() || currWord == null || currWord.isEmpty()) return false;
-        if (bigramLm != null && bigramLm.isLoaded() && bigramLm.hasExplicit(prevWord, currWord)) return true;
+        if (bigramLm != null && bigramLm.isLoaded() && bigramLm.hasExplicit(prevWord, currWord)
+                && bigramLm.transitionBonus(prevWord, currWord) > 0.0) return true;
         return userLexicon != null && userLexicon.userBigramBonus(prevWord, currWord) > 0.0;
     }
 
@@ -157,28 +163,57 @@ public final class PinyinEngine {
         if (prevWord == null || prevWord.isEmpty() || currWord == null || currWord.isEmpty()) return 0.0;
         double bonus = 0.0;
         boolean explicitHit = false;
+        boolean positiveExplicit = false;
         if (bigramLm != null && bigramLm.isLoaded()) {
             explicitHit = bigramLm.hasExplicit(prevWord, currWord);
-            bonus += bigramLm.transitionBonus(prevWord, currWord);
+            double bgb = bigramLm.transitionBonus(prevWord, currWord);
+            bonus += bgb;
+            if (explicitHit && bgb > 0.0) positiveExplicit = true;
         }
         if (userLexicon != null) {
             double ub = userLexicon.userBigramBonus(prevWord, currWord);
             if (ub > 0.0) {
                 explicitHit = true;
+                positiveExplicit = true;
                 bonus += ub;
             }
         }
-        // Suppress nonsense trailing isolated vowel-syllable splits (e.g. 高大+哦 / 好哒+额
-        // when the user mistyped dao->dae) and unattested trailing classical function-word
-        // dangling chars (e.g. 工商局+与 / 洪山路+于 / 公司安徽+与) unless attested in bigrams.
-        if (atEnd && !explicitHit) {
-            if (currKey != null && currKey.length() == 1
-                    && (currKey.equals("e") || currKey.equals("a") || currKey.equals("o"))) {
-                bonus -= 2.8;
-            } else if (currWord.length() == 1
-                    && "与于之以而则亦".indexOf(currWord.charAt(0)) >= 0) {
+        // Suppress nonsense leading bound particles or unattested standalone 1+2
+        // conjunction/preposition fragments (e.g. 们+竞争, 但+深圳, 而+即可, 与+应征)
+        // that otherwise starve out genuine 2+1 compounds (门禁+证, 单身+证, 耳机+壳, 育婴+证).
+        if (!positiveExplicit && prevWord.length() == 1) {
+            char pCh = prevWord.charAt(0);
+            if (LEADING_BOUND_PARTICLE.indexOf(pCh) >= 0) {
+                bonus -= 3.5;
+            } else if (atEnd && currWord.length() >= 2 && TRAILING_CLAUSE_FUNC.indexOf(pCh) >= 0) {
                 bonus -= 3.2;
             }
+        }
+        // Suppress nonsense trailing isolated vowel-syllable splits (e.g. 高大+哦 / 好哒+额
+        // when the user mistyped dao->dae) and unattested trailing classical/pre-verbal
+        // function chars (e.g. 工商局+与, 保安+正, 测试+不, 保安+是, 退款+但, 扫码+其,
+        // 耳机+可, 方案+属) unless positively attested in bigrams.
+        if (atEnd && !positiveExplicit) {
+            if (!explicitHit && currKey != null && currKey.length() == 1
+                    && (currKey.equals("e") || currKey.equals("a") || currKey.equals("o"))) {
+                bonus -= 2.8;
+            } else if (currWord.length() == 1) {
+                char ch = currWord.charAt(0);
+                if (TRAILING_CLAUSE_FUNC.indexOf(ch) >= 0) {
+                    bonus -= 3.2;
+                } else if (prevWord.length() >= 2) {
+                    if (ch == '是') bonus -= 3.2;
+                    else if (ch == '不') bonus -= 2.8;
+                    else if (ch == '正' || ch == '可') bonus -= 2.4;
+                }
+            }
+        }
+        // Productive (2+ char) + 1 nominal head suffix prior (e.g. 保安+证, 无人机+证,
+        // 测试+部, 保安+室, 退款+单, 扫码+器, 耳机+壳, 方案+书) so everyday unseen compounds
+        // outrank incidental high-frequency homophones in both 26-key and T9.
+        if (atEnd && prevWord.length() >= 2 && currWord.length() == 1
+                && NOMINAL_HEAD_SUFFIXES.indexOf(currWord.charAt(0)) >= 0) {
+            bonus += 1.2;
         }
         return bonus;
     }
@@ -234,11 +269,22 @@ public final class PinyinEngine {
     private void addTrailingPredictions(String input, int mode, List<String> locks, List<Integer> breaks,
                                         List<List<Cand>> basePaths, List<Cand> predictions) {
         int maxTail = (mode == Dict.MODE_FULL) ? Syllables.MAX_LEN * 2 : Syllables.MAX_LEN;
+        String trailingInitial = trailingInitialLock(locks);
+        int trailingInitStart = trailingInitial == null ? -1 : prefixLockLength(locks);
         for (int start = Math.max(0, input.length() - maxTail); start < input.length(); start++) {
             List<Cand> preceding = basePaths.get(start);
             if (preceding.isEmpty()) continue;
             String tail = input.substring(start);
-            for (Dict.Entry e : dict.prefix(tail, 6, mode)) {
+            List<Dict.Entry> entries;
+            if (mode == Dict.MODE_T9 && trailingInitial != null && start == trailingInitStart
+                    && tail.equals(Syllables.code(trailingInitial))) {
+                entries = new ArrayList<>();
+                entries.addAll(dict.exactTop(trailingInitial, Dict.MODE_INITIALS, 16));
+                entries.addAll(dict.prefix(trailingInitial, 16, Dict.MODE_FULL));
+            } else {
+                entries = dict.prefix(tail, !locks.isEmpty() ? 24 : 6, mode);
+            }
+            for (Dict.Entry e : entries) {
                 if (!allowed(e, start, locks, breaks)) continue;
                 String key = mode == Dict.MODE_T9 ? Dict.digitsOf(e.key)
                         : mode == Dict.MODE_FUZZY ? Dict.fuzzyKey(e.key) : e.key;
@@ -257,6 +303,18 @@ public final class PinyinEngine {
                 }
             }
         }
+    }
+
+    private static String trailingInitialLock(List<String> locks) {
+        if (locks == null || locks.isEmpty()) return null;
+        String last = locks.get(locks.size() - 1);
+        return (!Syllables.isSyllable(last) && Syllables.isInitial(last)) ? last : null;
+    }
+
+    private static int prefixLockLength(List<String> locks) {
+        int sum = 0;
+        for (int i = 0; i < locks.size() - 1; i++) sum += locks.get(i).length();
+        return sum;
     }
 
     /**
@@ -513,23 +571,52 @@ public final class PinyinEngine {
                 clean.add(new Cand(c.word, c.key, c.score - UE_ALIAS_PENALTY, c, null));
             }
         }
+        boolean nonSyllableOnly = onlyNonSyllableSingleClean(clean, exactEntries);
+        boolean cleanFullValid = !clean.isEmpty() && !nonSyllableOnly;
+        lastCleanFullMatch = cleanFullValid;
         List<Cand> pool = new ArrayList<>(clean);
         List<Cand> t9Corrections = new ArrayList<>();
         if (correctionEnabled && locks.isEmpty() && breaks.isEmpty() && mode == Dict.MODE_FULL && input.length() >= 2) {
             String fuzzy = Dict.fuzzyKey(input);
             for (Dict.Entry e : dict.exact(fuzzy, Dict.MODE_FUZZY)) {
-                pool.add(word(e, FUZZY_PENALTY));
+                if (input.equals(e.key)) continue;
+                // Rare fuzzy atomic entries (e.g. 保安镇 freq=4 on "baoanzheng", 伊世珍 freq=2
+                // on "yishizheng") must not hijack valid literal parses just by avoiding WORD_PENALTY.
+                double fPen = FUZZY_PENALTY + (cleanFullValid && e.freq < 32 ? FUZZY_RARE_EXTRA : 0.0);
+                pool.add(makeWord(e, fPen, 1));
             }
+            double sentFuzzyPen = cleanFullValid ? FUZZY_SENTENCE_PENALTY : FUZZY_PENALTY;
             for (Cand c : sentences(fuzzy, Dict.MODE_FUZZY)) {
-                pool.add(new Cand(c.word, c.key, c.score - FUZZY_PENALTY, c, null));
+                if (c.segCount <= 1 || input.equals(c.key)) continue;
+                pool.add(new Cand(c.word, c.key, c.score - sentFuzzyPen, c, null, 1, c.bigramHits));
             }
         }
         List<Cand> predictions = new ArrayList<>();
+        String trailingInitial = mode == Dict.MODE_T9 ? trailingInitialLock(locks) : null;
+        boolean exactTrailingInitial = trailingInitial != null
+                && prefixLockLength(locks) + trailingInitial.length() == input.length();
+        if (exactTrailingInitial) {
+            // When the user explicitly locked a trailing initial (e.g. "22646" + ["bang","m"]
+            // or "22642" + ["bang","b"]), discard non-syllable 1-letter interjection noise
+            // (e.g. "m"->姆/呣, "n"->嗯) and directly surface matching dictionary compounds
+            // (帮忙, 棒棒, 帮帮, 帮办, 棒冰) via the initials index.
+            if (nonSyllableOnly) {
+                clean.clear();
+                pool.clear();
+            }
+            if (breaks.isEmpty()) {
+                for (Dict.Entry e : dict.matchMixed(locks, 60)) {
+                    pool.add(word(e, -contextBonus(e.word)));
+                }
+                if (userLexicon != null) {
+                    for (Dict.Entry e : userLexicon.matchMixed(locks)) {
+                        pool.add(word(e, -contextBonus(e.word)));
+                    }
+                }
+            }
+        }
         boolean usedMixedJianpin = false;
         boolean hasMixedComplete = false;
-        boolean nonSyllableOnly = onlyNonSyllableSingleClean(clean, exactEntries);
-        boolean cleanFullValid = !clean.isEmpty() && !nonSyllableOnly;
-        lastCleanFullMatch = cleanFullValid;
         boolean allowMixedFull = mode == Dict.MODE_FULL && locks.isEmpty() && input.length() >= 2
                 && !cleanFullValid;
         if (clean.isEmpty() || allowMixedFull) {
@@ -566,7 +653,7 @@ public final class PinyinEngine {
                 && input.length() >= 5 && input.length() <= 16) {
             addQwertyCorrections(input, true, pool);
         }
-        if (correctionEnabled && breaks.isEmpty() && mode == Dict.MODE_T9
+        if (correctionEnabled && breaks.isEmpty() && mode == Dict.MODE_T9 && !exactTrailingInitial
                 && input.length() >= 3 && input.length() <= EDIT_MAX_INPUT) {
             boolean userExact = userLexicon != null && !userLexicon.exact(input, mode).isEmpty();
             if (!userExact) {
@@ -705,7 +792,8 @@ public final class PinyinEngine {
             }
         }
         if (result.size() < max) {
-            for (Dict.Entry e : dict.prefix(input, max * 2, mode)) {
+            int prefLim = locks.isEmpty() ? max * 2 : Math.max(max * 2, 160);
+            for (Dict.Entry e : dict.prefix(input, prefLim, mode)) {
                 if (!allowed(e, 0, locks, breaks)) continue;
                 if (!contains(result, e.word)) result.add(word(e, 0));
                 if (result.size() >= max) break;
@@ -781,12 +869,15 @@ public final class PinyinEngine {
         int maxUnattested = hasStrongExact ? 1 : (inputLen >= 10 ? 6 : 3);
         List<Cand> kept = new ArrayList<Cand>(Math.min(result.size(), maxComposed + 6));
         Map<String, Integer> unattestedAnchorCount = new HashMap<String, Integer>();
+        Map<String, Integer> unattestedLead1Count = new HashMap<String, Integer>();
         kept.add(best);
         int keptComposed = (best.segCount >= 2 && best.word.length() >= 3) ? 1 : 0;
         int keptUnattested = (keptComposed == 1 && best.bigramHits < best.segCount - 1) ? 1 : 0;
         if (keptUnattested == 1 && best.word.length() == 3) {
             String anchor = anchorTwoChar(best);
             if (anchor != null) unattestedAnchorCount.put(anchor, 1);
+            String lead1 = leadOneChar(best);
+            if (lead1 != null) unattestedLead1Count.put(lead1, 1);
         }
         for (int i = 1; i < result.size(); i++) {
             Cand c = result.get(i);
@@ -822,22 +913,39 @@ public final class PinyinEngine {
             }
 
             // 1. 3-char mechanical single-char substitution flood (e.g. 傻/沙/纱/砂/鲨/掐 + 情况,
-            //    麦/埋/脉 + 东西, 杀/傻/沙 + 意思): suppress unattested template spam while keeping
-            //    bigram-attested or genuinely fluent alternatives.
+            //    麦/埋/脉 + 东西, 杀/傻/沙 + 意思, 出 + 市政/施政/时政/实证/史政): suppress unattested
+            //    1+2 template spam tightly, while preserving literal P: (2+1) productive compounds
+            //    (e.g. 保安+证, 护士+证, 厨师+证, 测试+部, 停车+证, 门禁+证, 单身+证, 耳机+壳).
             if (c.word.length() == 3 && !attested) {
+                String anchor = anchorTwoChar(c);
+                String lead1 = leadOneChar(c);
+                boolean literalPrefixCompound = (anchor != null && anchor.startsWith("P:")
+                        && c.events == 0 && !hasStrongExact);
+                boolean nominalSuffixCompound = literalPrefixCompound && c.entry != null
+                        && c.entry.word.length() == 1
+                        && NOMINAL_HEAD_SUFFIXES.indexOf(c.entry.word.charAt(0)) >= 0;
                 if (c.events > 0 && !hasNn && keptComposed >= 2) continue;
                 if (hasNn) {
-                    double cutoff3 = c.events > 0 ? 3.2 : 4.2;
+                    double cutoff3 = c.events > 0 ? 3.2
+                            : (nominalSuffixCompound ? 9.0 : (literalPrefixCompound ? 6.5 : 4.2));
                     if (nnScores[i] < bestNn - cutoff3) continue;
                 }
-                if (hasBigramComposed && bestComposedScore > Double.NEGATIVE_INFINITY
-                        && c.score < bestComposedScore - 3.5) {
-                    continue;
+                if (hasBigramComposed && bestComposedScore > Double.NEGATIVE_INFINITY) {
+                    double bgCliff = nominalSuffixCompound ? 6.5 : (literalPrefixCompound ? 5.5 : 3.5);
+                    if (c.score < bestComposedScore - bgCliff) continue;
                 }
-                String anchor = anchorTwoChar(c);
+                if (lead1 != null) {
+                    int seenLead = unattestedLead1Count.containsKey(lead1) ? unattestedLead1Count.get(lead1) : 0;
+                    if (seenLead >= 2) continue;
+                }
                 if (anchor != null) {
                     int seen = unattestedAnchorCount.containsKey(anchor) ? unattestedAnchorCount.get(anchor) : 0;
-                    int anchorCap = (hasNn && nnScores[i] >= bestNn - 2.5) ? 2 : 1;
+                    int anchorCap;
+                    if (literalPrefixCompound) {
+                        anchorCap = 4;
+                    } else {
+                        anchorCap = (hasNn && nnScores[i] >= bestNn - 2.5) ? 2 : 1;
+                    }
                     if (seen >= anchorCap) continue;
                 }
             }
@@ -859,18 +967,27 @@ public final class PinyinEngine {
             // 3. Neural LM fluency outlier: strict for fragmented/3+-word/edited/unattested salads,
             //    conservative (-15.5 nats, i >= 2) for clean 2-word literal compounds so valid
             //    domain/brand nouns (e.g. 红烧+鳜鱼, 飞书+文档) are never falsely dropped.
-            if (hasNn && (cleanTwoWordLiteral ? i >= 2 : i >= 1)) {
+                if (hasNn && (cleanTwoWordLiteral ? i >= 2 : i >= 1)) {
+                boolean nominalSuffixLiteral = (!hasStrongExact && c.events == 0 && c.segCount == 2
+                        && c.word.length() == 3 && c.previous != null && c.previous.entry != null
+                        && c.previous.entry.word.length() == 2 && c.entry != null
+                        && c.entry.word.length() == 1
+                        && NOMINAL_HEAD_SUFFIXES.indexOf(c.entry.word.charAt(0)) >= 0);
                 double nnCutoff;
                 if (cleanTwoWordLiteral) {
                     nnCutoff = 15.5;
                 } else {
-                    nnCutoff = attested ? 9.5 : 7.5;
+                    nnCutoff = (attested || nominalSuffixLiteral) ? 9.5 : 7.5;
                 }
                 if (nnScores[i] < bestNn - nnCutoff) continue;
             }
 
-            // 4. Cap unattested composed candidates (when neither bigram-attested nor NN-fluent)
-            if (!attested && !nnFluent && keptUnattested >= maxUnattested) {
+            // 4. Cap unattested composed candidates (when neither bigram-attested nor NN-fluent).
+            //    Allow slightly more room for literal (events == 0) 6..9 letter inputs without a
+            //    strong exact match so productive 2+1 compounds (耳机壳/叫号器/测试部) survive.
+            int effectiveMaxUnattested = (!hasStrongExact && c.events == 0 && inputLen < 10)
+                    ? Math.max(maxUnattested, 5) : maxUnattested;
+            if (!attested && !nnFluent && keptUnattested >= effectiveMaxUnattested) {
                 continue;
             }
 
@@ -892,6 +1009,11 @@ public final class PinyinEngine {
                         int seen = unattestedAnchorCount.containsKey(anchor) ? unattestedAnchorCount.get(anchor) : 0;
                         unattestedAnchorCount.put(anchor, seen + 1);
                     }
+                    String lead1 = leadOneChar(c);
+                    if (lead1 != null) {
+                        int seenLead = unattestedLead1Count.containsKey(lead1) ? unattestedLead1Count.get(lead1) : 0;
+                        unattestedLead1Count.put(lead1, seenLead + 1);
+                    }
                 }
             }
         }
@@ -906,6 +1028,15 @@ public final class PinyinEngine {
         String second = c.entry.word;
         if (first.length() == 1 && second.length() == 2) return "S:" + second;
         if (first.length() == 2 && second.length() == 1) return "P:" + first;
+        return null;
+    }
+
+    /** Returns the 1-char leading prefix of a 3-char 1+2 composed candidate (e.g. 出+市政/施政/时政), or null. */
+    private static String leadOneChar(Cand c) {
+        if (c.segCount != 2 || c.entry == null || c.previous == null || c.previous.entry == null) return null;
+        String first = c.previous.entry.word;
+        String second = c.entry.word;
+        if (first.length() == 1 && second.length() == 2) return first;
         return null;
     }
 
@@ -1109,6 +1240,10 @@ public final class PinyinEngine {
                 String code = Syllables.code(s);
                 if (code == null || lockLen + code.length() > n
                         || !input.regionMatches(lockLen, code, 0, code.length())) return;
+                if (!Syllables.isSyllable(s)) {
+                    if (lockLen + code.length() >= n) return;
+                    break;
+                }
                 lockLen += code.length();
             }
             if (lockLen >= n) return;
@@ -1196,17 +1331,40 @@ public final class PinyinEngine {
         }
         int offset = 0;
         for (String lock : locks) {
+            boolean isFull = Syllables.isSyllable(lock);
             int end = offset + lock.length();
-            if (end > start && offset < start + e.key.length()) {
-                int local = start;
-                boolean matched = false;
-                for (String part : parts) {
-                    if (local == offset && part.equals(lock)) matched = true;
-                    local += part.length();
+            if (isFull) {
+                if (end > start && offset < start + e.key.length()) {
+                    int local = start;
+                    boolean matched = false;
+                    for (String part : parts) {
+                        if (local == offset && part.equals(lock)) matched = true;
+                        local += part.length();
+                    }
+                    if (!matched) return false;
                 }
-                if (!matched) return false;
+                offset = end;
+            } else {
+                // Trailing initial lock (e.g. "b" or "zh"): constrain the syllable starting at offset
+                // to begin with lock (e.g. "bang" starts with "b", rejecting "a").
+                if (start <= offset && offset < start + e.key.length()) {
+                    int local = start;
+                    boolean matched = false;
+                    int matchedLen = lock.length();
+                    for (String part : parts) {
+                        if (local == offset && part.startsWith(lock)) {
+                            matched = true;
+                            matchedLen = part.length();
+                            break;
+                        }
+                        local += part.length();
+                    }
+                    if (!matched) return false;
+                    offset += matchedLen;
+                } else {
+                    offset = end;
+                }
             }
-            offset = end;
         }
         return true;
     }
