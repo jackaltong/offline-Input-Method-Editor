@@ -40,6 +40,9 @@ public final class NextWordPredictorTest {
         check("merged phrase patterns loaded >= 750 (got " + pred.patternCount() + ")",
                 pred.patternCount() >= 750);
 
+        // Warm up JIT / native caches before latency-budgeted context rerank checks
+        pred.predict("对不起我真的", "真的", 10, true);
+
         // 1. User-specified showcase: "我真的" -> rich oral continuations
         List<String> wzd = pred.predict("我真的", "真的", 16, true);
         System.out.println("我真的 -> " + wzd);

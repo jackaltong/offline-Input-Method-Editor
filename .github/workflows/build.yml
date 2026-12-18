@@ -25,7 +25,7 @@ jobs:
       - name: Build host JNI library for native-parity tests
         run: |
           mkdir -p "$RUNNER_TEMP/native"
-          cc -O3 -shared -fPIC \
+          cc -O3 -march=native -shared -fPIC \
             -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
             app/src/main/jni/minime_lm.c \
             -o "$RUNNER_TEMP/native/libminime_lm.so" -lm
