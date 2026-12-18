@@ -136,6 +136,58 @@ public final class CleanComplianceTest {
                 && !t9Hsgy.contains("哄骗贵族") && !t9Hsgy.contains("红杉贵族"),
                 "T9 hongshaoguiyu must keep domain dishes and prune 哄骗贵族: " + t9Hsgy);
 
+        // 6. Anti-pollution & sensitive-word cap invariants (v1.54.0)
+        // 6a. Black-gray SEO spam and malformed 'xx' entries must be physically purged.
+        String[][] purgedEntries = {
+                {"baoyangwang", "包养网"}, {"baoyangjiage", "包养价格"},
+                {"daroubang", "大肉棒"}, {"xx", "小姐"}, {"xx", "学校"}, {"xx", "信息"}
+        };
+        for (String[] pair : purgedEntries) {
+            for (Dict.Entry e : dict.exact(pair[0], Dict.MODE_FULL)) {
+                check(!pair[1].equals(e.word),
+                        "Purged spam/corrupt entry still in dict.bin: " + pair[0] + " -> " + pair[1]);
+            }
+        }
+        // 6b. Sensitive adult/gambling words remain typeable in exact 26-key, but capped <= 18
+        //     so they stay demoted to back pages and never hijack ambiguous T9/prefix top slots.
+        String[][] cappedSensitive = {
+                {"jinv", "妓女"}, {"baoyang", "包养"}, {"zuoai", "做爱"}, {"duchang", "赌场"},
+                {"maiyin", "卖淫"}, {"piaochang", "嫖娼"}, {"qiangjian", "强奸"}
+        };
+        for (String[] pair : cappedSensitive) {
+            int maxFreq = -1;
+            for (Dict.Entry e : dict.exact(pair[0], Dict.MODE_FULL)) {
+                if (pair[1].equals(e.word)) maxFreq = Math.max(maxFreq, e.freq);
+            }
+            check(maxFreq >= 0 && maxFreq <= 18,
+                    "Sensitive word " + pair[1] + " (" + pair[0] + ") must be capped in [1,18], got " + maxFreq);
+        }
+        // 6c. Unattested web-novel / new-word pollution must never hijack everyday words.
+        List<String> t9_5468 = engine.candidatesT9("5468", 25);
+        check(!t9_5468.isEmpty() && t9_5468.get(0).equals("今天"),
+                "T9 5468 (jint) must rank 今天 #1: " + t9_5468.subList(0, Math.min(10, t9_5468.size())));
+        List<String> t9_5468_top10 = t9_5468.subList(0, Math.min(10, t9_5468.size()));
+        check(!t9_5468_top10.contains("李慕") && !t9_5468_top10.contains("妓女"),
+                "T9 5468 top10 must stay free of 李慕/妓女: " + t9_5468_top10);
+        String[][] antiHijackFull = {
+                {"baoyang", "保养"}, {"zuobi", "作弊"}, {"nansheng", "男生"},
+                {"mianbao", "面包"}, {"heyue", "合约"}, {"mozu", "模组"}
+        };
+        for (String[] pair : antiHijackFull) {
+            List<String> cands = engine.candidates(pair[0], 8, Dict.MODE_FULL);
+            check(!cands.isEmpty() && pair[1].equals(cands.get(0)),
+                    "Full " + pair[0] + " must put " + pair[1] + " #1: " + cands);
+        }
+        List<String> fullLinyu = engine.candidates("linyu", 8, Dict.MODE_FULL);
+        check(fullLinyu.subList(0, Math.min(2, fullLinyu.size())).contains("淋浴")
+                && !"林宇".equals(fullLinyu.get(0)),
+                "Full linyu must put 淋浴 in top2 without web-novel 林宇 hijack: " + fullLinyu);
+        // 6d. Non-final '儿' corruption & single-letter bogus compounds must never appear.
+        List<String> t9Bus = engine.candidatesT9(Dict.digitsOf("bus"), 10);
+        check(!t9Bus.contains("不儿"), "T9 bus must not contain bogus 不儿: " + t9Bus);
+        List<String> t9Wom = engine.candidatesT9(Dict.digitsOf("wom"), 10);
+        check(!t9Wom.contains("我姆") && !t9Wom.contains("我呣"), "T9 wom must not contain bogus 我姆: " + t9Wom);
+
         System.out.println("CleanComplianceTest PASS: " + checks + " checks | dict=" + size
                 + " stocks=0 en=" + en.size() + " mixed=" + mixed.size());
     }

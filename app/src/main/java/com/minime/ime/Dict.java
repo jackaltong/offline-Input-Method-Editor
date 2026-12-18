@@ -7,7 +7,9 @@ import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Compact read-only pinyin dictionary.
@@ -26,6 +28,7 @@ public final class Dict {
     public static final int MODE_T9 = 1;
     public static final int MODE_FUZZY = 2;
     public static final int MODE_INITIALS = 3;
+    public static final int MODE_T9_INITIALS = 4;
 
     public static final class Entry {
         public final String word;
@@ -54,12 +57,15 @@ public final class Dict {
     private int[] sortedT9 = new int[0];
     private int[] sortedFuzzy = new int[0];
     private int[] sortedInit = new int[0];
+    private int[] sortedT9Init = new int[0];
     private byte[] t9Data = new byte[0];
     private int[] t9Off = new int[1];
     private byte[] fzData = new byte[0];
     private int[] fzOff = new int[1];
     private byte[] initData = new byte[0];
+    private byte[] t9InitData = new byte[0];
     private int[] initOff = new int[1];
+    private Map<Character, String[]> charReadings = Collections.emptyMap();
     private final boolean[] t9Lengths = new boolean[64];
     private final boolean[] initLengths = new boolean[32];
 
@@ -100,6 +106,7 @@ public final class Dict {
         sortedT9 = sortBy(t9Data, t9Off);
         sortedFuzzy = sortBy(fzData, fzOff);
         sortedInit = sortByWithFreq(initData, initOff, freq);
+        sortedT9Init = sortByWithFreq(t9InitData, initOff, freq);
         loaded = true;
     }
 
@@ -151,6 +158,7 @@ public final class Dict {
     private void buildAuxIndexes() {
         Arrays.fill(t9Lengths, false);
         Arrays.fill(initLengths, false);
+        buildCharReadings();
         byte[] t9d = new byte[keyData.length];
         int[] t9o = new int[size + 1];
         byte[] fzd = new byte[keyData.length];
@@ -187,7 +195,23 @@ public final class Dict {
             if (ip + 32 > id.length) {
                 id = Arrays.copyOf(id, Math.max(id.length * 2, ip + 64));
             }
-            int il = Syllables.extractInitials(keyData, off, len, charCount, id, ip);
+            int il;
+            if (charCount >= 2 && mightBeAmbiguous(keyData, off, len)) {
+                String w = new String(wordData, wStart, wEnd - wStart, UTF8);
+                String kStr = new String(keyData, off, len, ASCII);
+                List<String> exactSyls = splitWordSyllables(w, kStr);
+                if (exactSyls.size() == charCount && exactSyls.size() <= 30) {
+                    il = 0;
+                    for (int s = 0; s < exactSyls.size(); s++) {
+                        String seg = exactSyls.get(s);
+                        if (!seg.isEmpty()) id[ip + il++] = (byte) seg.charAt(0);
+                    }
+                } else {
+                    il = Syllables.extractInitials(keyData, off, len, charCount, id, ip);
+                }
+            } else {
+                il = Syllables.extractInitials(keyData, off, len, charCount, id, ip);
+            }
             if (il > 0 && il < initLengths.length) initLengths[il] = true;
             ip += il;
         }
@@ -201,7 +225,146 @@ public final class Dict {
         fzOff = fzo;
         initData = Arrays.copyOf(id, ip);
         initOff = io;
+        byte[] t9i = new byte[ip];
+        for (int i = 0; i < ip; i++) {
+            t9i[i] = (byte) ('0' + digitOf((char) (initData[i] & 0xFF)));
+        }
+        t9InitData = t9i;
+    }
 
+    /** Builds a compact char -> valid-syllables table from single-char dict.bin entries (~3ms). */
+    private void buildCharReadings() {
+        Map<Character, List<String>> tmp = new HashMap<>(8192);
+        Map<String, String> intern = new HashMap<>(512);
+        for (int i = 0; i < size; i++) {
+            int wStart = wordOff[i], wEnd = wordOff[i + 1];
+            int charCount = 0;
+            for (int k = wStart; k < wEnd; k++) {
+                if ((wordData[k] & 0xC0) != 0x80) charCount++;
+                if (charCount > 1) break;
+            }
+            if (charCount != 1) continue;
+            String w = new String(wordData, wStart, wEnd - wStart, UTF8);
+            if (w.length() != 1) continue;
+            char ch = w.charAt(0);
+            int kOff = keyOff[i], kLen = keyOff[i + 1] - kOff;
+            if (kLen <= 0 || kLen > Syllables.MAX_LEN) continue;
+            String kStr = new String(keyData, kOff, kLen, ASCII);
+            if (!Syllables.isSyllable(kStr)) continue;
+            String canonical = intern.get(kStr);
+            if (canonical == null) {
+                canonical = kStr;
+                intern.put(canonical, canonical);
+            }
+            List<String> list = tmp.get(ch);
+            if (list == null) {
+                list = new ArrayList<>(2);
+                tmp.put(ch, list);
+            }
+            if (!list.contains(canonical)) list.add(canonical);
+        }
+        Map<Character, String[]> compact = new HashMap<>(tmp.size() * 4 / 3 + 16);
+        for (Map.Entry<Character, List<String>> e : tmp.entrySet()) {
+            List<String> l = e.getValue();
+            compact.put(e.getKey(), l.toArray(new String[l.size()]));
+        }
+        charReadings = compact;
+    }
+
+    private static boolean isVowelByte(int c) {
+        return c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' || c == 'v';
+    }
+
+    /** Fast scan for pinyin seams that can split two ways (-ng/-n+g, -n+vowel, vowel+vowel). */
+    private static boolean mightBeAmbiguous(byte[] data, int off, int len) {
+        for (int i = 0; i < len - 1; i++) {
+            int a = data[off + i] & 0xFF;
+            int b = data[off + i + 1] & 0xFF;
+            if (a == 'n' && (b == 'g' || isVowelByte(b))) return true;
+            if (isVowelByte(a) && isVowelByte(b)) return true;
+        }
+        return false;
+    }
+
+    private static boolean mightBeAmbiguousAscii(String s) {
+        int len = s.length();
+        for (int i = 0; i < len - 1; i++) {
+            char a = s.charAt(i);
+            char b = s.charAt(i + 1);
+            if (a == 'n' && (b == 'g' || isVowelByte(b))) return true;
+            if (isVowelByte(a) && isVowelByte(b)) return true;
+        }
+        return false;
+    }
+
+    private boolean charHasReading(char ch, String syl) {
+        String[] rs = charReadings.get(ch);
+        if (rs == null) return false;
+        for (String r : rs) {
+            if (r.equals(syl)) return true;
+        }
+        return false;
+    }
+
+    private boolean matchesAllCharReadings(String word, List<String> syls) {
+        if (word.length() != syls.size()) return false;
+        for (int i = 0; i < word.length(); i++) {
+            if (!charHasReading(word.charAt(i), syls.get(i))) return false;
+        }
+        return true;
+    }
+
+    private boolean findCharAlignedSplit(String word, String key, int ci, int pos, List<String> out) {
+        int n = word.length();
+        if (ci == n) return pos == key.length();
+        int remChars = n - ci;
+        int remLen = key.length() - pos;
+        if (remLen < remChars || remLen > remChars * Syllables.MAX_LEN) return false;
+        String[] rs = charReadings.get(word.charAt(ci));
+        if (rs != null) {
+            for (String r : rs) {
+                int rl = r.length();
+                if (rl <= remLen && key.startsWith(r, pos)) {
+                    out.add(r);
+                    if (findCharAlignedSplit(word, key, ci + 1, pos + rl, out)) return true;
+                    out.remove(out.size() - 1);
+                }
+            }
+            return false;
+        }
+        // Fallback for rare/unindexed character: allow any valid syllable segment
+        int maxL = Math.min(Syllables.MAX_LEN, remLen - (remChars - 1));
+        for (int l = 1; l <= maxL; l++) {
+            String seg = key.substring(pos, pos + l);
+            if (Syllables.isSyllable(seg)) {
+                out.add(seg);
+                if (findCharAlignedSplit(word, key, ci + 1, pos + l, out)) return true;
+                out.remove(out.size() - 1);
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Splits {@code key} into character-verified pinyin syllables for {@code word}.
+     * Disambiguates greedy-split collisions such as 蛋糕 (dan'gao vs dang'ao),
+     * 严格 (yan'ge vs yang'e), 审稿 (shen'gao vs sheng'ao), 河南 (he'nan vs hen'an),
+     * 方案 (fang'an) vs 反感 (fan'gan), and 西安 (xi'an vs xian).
+     */
+    public List<String> splitWordSyllables(String word, String key) {
+        if (key == null || key.isEmpty()) return Collections.emptyList();
+        int charCount = (word == null || word.isEmpty()) ? 0 : word.codePointCount(0, word.length());
+        if (charCount == 1) return Collections.singletonList(key);
+        List<String> greedy = Syllables.split(key, charCount);
+        if (charCount < 2 || word.length() != charCount || charReadings.isEmpty()
+                || !mightBeAmbiguousAscii(key) || matchesAllCharReadings(word, greedy)) {
+            return greedy;
+        }
+        List<String> aligned = new ArrayList<>(charCount);
+        if (findCharAlignedSplit(word, key, 0, 0, aligned)) {
+            return aligned;
+        }
+        return greedy;
     }
 
     /** Phone keypad digit for an ascii pinyin letter (0 when not a letter). */
@@ -387,17 +550,19 @@ public final class Dict {
 
     private byte[] blobOf(int mode) {
         return mode == MODE_T9 ? t9Data : mode == MODE_FUZZY ? fzData
-                : mode == MODE_INITIALS ? initData : keyData;
+                : mode == MODE_INITIALS ? initData
+                : mode == MODE_T9_INITIALS ? t9InitData : keyData;
     }
 
     private int[] offOf(int mode) {
         return mode == MODE_T9 ? t9Off : mode == MODE_FUZZY ? fzOff
-                : mode == MODE_INITIALS ? initOff : keyOff;
+                : (mode == MODE_INITIALS || mode == MODE_T9_INITIALS) ? initOff : keyOff;
     }
 
     private int[] indexOf(int mode) {
         return mode == MODE_T9 ? sortedT9 : mode == MODE_FUZZY ? sortedFuzzy
-                : mode == MODE_INITIALS ? sortedInit : sortedFull;
+                : mode == MODE_INITIALS ? sortedInit
+                : mode == MODE_T9_INITIALS ? sortedT9Init : sortedFull;
     }
 
     private int compareWith(int mode, int entry, String target) {
@@ -477,13 +642,13 @@ public final class Dict {
         if (lo >= size || compareWith(mode, idx[lo], target) != 0) {
             return Collections.emptyList();
         }
-        if (mode == MODE_INITIALS) {
-            // sortedInit is already pre-ordered by (initials ASC, freq DESC), so
+        if (mode == MODE_INITIALS || mode == MODE_T9_INITIALS) {
+            // sortedInit / sortedT9Init are pre-ordered by (key ASC, freq DESC), so
             // taking the first `limit` entries is O(limit) with zero scanning.
             List<Entry> out = new ArrayList<>(Math.min(limit, 16));
             for (int i = lo; i < size && out.size() < limit; i++) {
                 int e = idx[i];
-                if (compareWith(MODE_INITIALS, e, target) != 0) break;
+                if (compareWith(mode, e, target) != 0) break;
                 out.add(new Entry(wordOf(e), keyOf(e), freq[e]));
             }
             return out;
@@ -560,12 +725,224 @@ public final class Dict {
         return out;
     }
 
+    /**
+     * Top {@code limit} entries whose syllable initials map to T9 {@code digits}
+     * (e.g. "55" -> 来了/流量/看看/姐姐, "76" -> 什么/上面/人民, "2539" -> 北京大学),
+     * optionally filtered by leading sidebar initial locks (e.g. ["l"] or ["l","l"]).
+     */
+    public List<Entry> matchT9Initials(String digits, List<String> locks, int limit) {
+        if (size == 0 || limit <= 0 || digits == null || digits.length() < 2
+                || !hasInitLength(digits.length())) {
+            return Collections.emptyList();
+        }
+        if (locks == null || locks.isEmpty()) {
+            return exactTop(digits, MODE_T9_INITIALS, limit);
+        }
+        int lockCount = locks.size();
+        if (lockCount > digits.length()) return Collections.emptyList();
+        // Fast path: every digit position is locked to a single-char initial -> exact MODE_INITIALS!
+        if (lockCount == digits.length()) {
+            boolean allSingle = true;
+            StringBuilder sb = new StringBuilder(lockCount);
+            for (int i = 0; i < lockCount; i++) {
+                String t = locks.get(i);
+                if (t == null || t.length() != 1) { allSingle = false; break; }
+                sb.append(t.charAt(0));
+            }
+            if (allSingle) {
+                return exactTop(sb.toString(), MODE_INITIALS, limit);
+            }
+        }
+        int lo = lowerBound(MODE_T9_INITIALS, digits);
+        if (lo >= size || compareWith(MODE_T9_INITIALS, sortedT9Init[lo], digits) != 0) {
+            return Collections.emptyList();
+        }
+        List<Entry> out = new ArrayList<>(Math.min(limit, 16));
+        int scanned = 0;
+        final int maxScan = 8192;
+        for (int i = lo; i < size && out.size() < limit && scanned < maxScan; i++, scanned++) {
+            int e = sortedT9Init[i];
+            if (compareWith(MODE_T9_INITIALS, e, digits) != 0) break;
+            int ioff = initOff[e];
+            int ilen = initOff[e + 1] - ioff;
+            if (ilen != digits.length()) continue;
+            boolean ok = true;
+            for (int k = 0; k < lockCount; k++) {
+                String tok = locks.get(k);
+                if (tok == null || tok.isEmpty() || (initData[ioff + k] & 0xFF) != tok.charAt(0)) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) out.add(new Entry(wordOf(e), keyOf(e), freq[e]));
+        }
+        return out;
+    }
+
+    /**
+     * Finds dictionary entries whose T9 syllable initials equal {@code t9Initials}
+     * and whose Han word equals one of {@code targetWords} (e.g. top BigramLm
+     * successors of a preceding decoded word). Uses binary search on
+     * {@code sortedT9Init} plus a 64-bit bloom prefilter, rescuing high-PMI
+     * collocations (e.g. 怎么+47->回事, 今天+97->晚上/早上, 没有+23->办法,
+     * 早点+75->睡觉, 注意+27->安全) in microseconds.
+     */
+    public List<Entry> matchT9InitialsWords(String t9Initials, List<String> targetWords) {
+        if (size == 0 || t9Initials == null || t9Initials.length() < 2
+                || !hasInitLength(t9Initials.length())
+                || targetWords == null || targetWords.isEmpty()) {
+            return Collections.emptyList();
+        }
+        int tCount = targetWords.size();
+        byte[][] targetBytes = new byte[tCount][];
+        int valid = 0;
+        int lenMask = 0;
+        long bloom = 0L;
+        for (int i = 0; i < tCount; i++) {
+            String w = targetWords.get(i);
+            if (w == null || w.isEmpty()) continue;
+            byte[] b = w.getBytes(UTF8);
+            if (b.length < 3 || b.length > 24) continue;
+            targetBytes[valid++] = b;
+            lenMask |= (1 << b.length);
+            int h = ((b[1] & 0xFF) ^ ((b[2] & 0xFF) * 31) ^ (b[b.length - 1] & 0xFF)) & 63;
+            bloom |= (1L << h);
+        }
+        if (valid == 0) return Collections.emptyList();
+
+        int lo = lowerBound(MODE_T9_INITIALS, t9Initials);
+        if (lo >= size || compareWith(MODE_T9_INITIALS, sortedT9Init[lo], t9Initials) != 0) {
+            return Collections.emptyList();
+        }
+        List<Entry> out = new ArrayList<>(Math.min(valid, 16));
+        final int maxScan = 8192;
+        for (int i = lo, scanned = 0; i < size && scanned < maxScan; i++, scanned++) {
+            int e = sortedT9Init[i];
+            if (compareWith(MODE_T9_INITIALS, e, t9Initials) != 0) break;
+            int ws = wordOff[e];
+            int wlen = wordOff[e + 1] - ws;
+            if (wlen < 3 || wlen > 24 || (lenMask & (1 << wlen)) == 0) continue;
+            int h = ((wordData[ws + 1] & 0xFF) ^ ((wordData[ws + 2] & 0xFF) * 31)
+                    ^ (wordData[ws + wlen - 1] & 0xFF)) & 63;
+            if ((bloom & (1L << h)) == 0L) continue;
+            for (int t = 0; t < valid; t++) {
+                byte[] tb = targetBytes[t];
+                if (tb.length != wlen) continue;
+                boolean eq = true;
+                for (int k = 0; k < wlen; k++) {
+                    if (wordData[ws + k] != tb[k]) {
+                        eq = false;
+                        break;
+                    }
+                }
+                if (eq) {
+                    out.add(new Entry(wordOf(e), keyOf(e), freq[e]));
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Top {@code limit} entries whose syllables match 9-key {@code digitTokens}
+     * (covering both trailing unfinished syllables like ["546","8*"] -> 今天 and
+     * intra-word mixed initial+full tokens like ["5*","8426"] -> 今天, ["9*","6*","226"] -> 怎么办).
+     * Scans the frequency-ordered {@code sortedT9Init} bucket in microseconds with zero extra RAM.
+     */
+    public List<Entry> matchT9Mixed(List<String> digitTokens, boolean[] prefixMode, int limit) {
+        if (size == 0 || limit <= 0 || digitTokens == null || digitTokens.isEmpty()
+                || prefixMode == null || prefixMode.length != digitTokens.size()
+                || !hasInitLength(digitTokens.size())) {
+            return Collections.emptyList();
+        }
+        int k = digitTokens.size();
+        StringBuilder initSb = new StringBuilder(k);
+        int minKeyLen = 0;
+        for (int i = 0; i < k; i++) {
+            String t = digitTokens.get(i);
+            if (t == null || t.isEmpty()) return Collections.emptyList();
+            initSb.append(t.charAt(0));
+            minKeyLen += t.length() + (prefixMode[i] ? 1 : 0);
+        }
+        String t9InitKey = initSb.toString();
+        int lo = lowerBound(MODE_T9_INITIALS, t9InitKey);
+        if (lo >= size || compareWith(MODE_T9_INITIALS, sortedT9Init[lo], t9InitKey) != 0) {
+            return Collections.emptyList();
+        }
+        List<Entry> out = new ArrayList<>(Math.min(limit, 16));
+        int scanned = 0;
+        final int maxScan = k <= 2 ? 6144 : 3072;
+        for (int i = lo; i < size && out.size() < limit && scanned < maxScan; i++, scanned++) {
+            int e = sortedT9Init[i];
+            if (compareWith(MODE_T9_INITIALS, e, t9InitKey) != 0) break;
+            int koff = keyOff[e];
+            int len = keyOff[e + 1] - koff;
+            if (len < minKeyLen) continue;
+            if (Syllables.matchesT9Tokens(keyData, t9Data, koff, t9Off[e], len, digitTokens, prefixMode)) {
+                out.add(new Entry(wordOf(e), keyOf(e), freq[e]));
+            }
+        }
+        return out;
+    }
+
     public boolean hasExact(String target, int mode) {
         if (size == 0 || target == null || target.isEmpty()) {
             return false;
         }
         int lo = lowerBound(mode, target);
         return lo < size && compareWith(mode, indexOf(mode)[lo], target) == 0;
+    }
+
+    /** True if the dictionary already contains the exact (word, fullPinyin) pair. */
+    public boolean hasWordReading(String word, String fullPinyin) {
+        if (size == 0 || word == null || fullPinyin == null || fullPinyin.isEmpty()) return false;
+        int lo = lowerBound(MODE_FULL, fullPinyin);
+        for (int i = lo; i < size; i++) {
+            int e = sortedFull[i];
+            if (compareWith(MODE_FULL, e, fullPinyin) != 0) break;
+            if (wordOf(e).equals(word)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Populates highest-frequency readings for every single Han character and any requested
+     * multi-char words in a single linear pass over the loaded dictionary (used only during
+     * offline import of pinyin-less plain-text word lists; zero persistent RAM overhead).
+     */
+    public void buildReadingTables(java.util.Set<String> multiWords,
+                                   java.util.Map<Integer, String> charReadingOut,
+                                   java.util.Map<String, String> wordReadingOut) {
+        if (size == 0) return;
+        java.util.Map<Integer, Integer> charBestFreq = new java.util.HashMap<>(16384);
+        java.util.Map<String, Integer> wordBestFreq = multiWords == null || multiWords.isEmpty()
+                ? null : new java.util.HashMap<String, Integer>(Math.min(multiWords.size(), 65536));
+        for (int e = 0; e < size; e++) {
+            int chars = countChars(e);
+            int f = freq[e];
+            if (chars == 1) {
+                String w = wordOf(e);
+                int cp = w.codePointAt(0);
+                Integer prev = charBestFreq.get(cp);
+                if (prev == null || f > prev) {
+                    String k = keyOf(e);
+                    if (Syllables.isSyllable(k)) {
+                        charBestFreq.put(cp, f);
+                        charReadingOut.put(cp, k);
+                    }
+                }
+            } else if (wordBestFreq != null && chars >= 2 && chars <= 12) {
+                String w = wordOf(e);
+                if (multiWords.contains(w)) {
+                    Integer prev = wordBestFreq.get(w);
+                    if (prev == null || f > prev) {
+                        wordBestFreq.put(w, f);
+                        wordReadingOut.put(w, keyOf(e));
+                    }
+                }
+            }
+        }
     }
 
     /** True if any dictionary entry starts with {@code prefix} in {@code mode}. */
@@ -589,6 +966,11 @@ public final class Dict {
 
     /** Words starting with {@code prefix} in the given mode, best frequencies first. */
     public List<Entry> prefix(String prefix, int limit, int mode) {
+        return prefix(prefix, limit, mode, false);
+    }
+
+    /** Words starting with {@code prefix}; when {@code properOnly} is true, excludes exact-length hits. */
+    public List<Entry> prefix(String prefix, int limit, int mode, boolean properOnly) {
         List<Entry> out = new ArrayList<>();
         if (limit <= 0 || size == 0 || prefix == null || prefix.isEmpty()) {
             return out;
@@ -602,8 +984,13 @@ public final class Dict {
         java.util.Comparator<Integer> worstFirst = new java.util.Comparator<Integer>() {
             @Override
             public int compare(Integer a, Integer b) {
-                double sa = Math.log1p(Math.max(0, freq[a])) - (offsets[a + 1] - offsets[a] - typed);
-                double sb = Math.log1p(Math.max(0, freq[b])) - (offsets[b + 1] - offsets[b] - typed);
+                int ca = countChars(a);
+                int cb = countChars(b);
+                double remScale = mode == MODE_T9 ? 0.55 : 1.0;
+                double bonusA = mode == MODE_T9 ? 1.2 * Math.max(0, ca - 1) : 0.0;
+                double bonusB = mode == MODE_T9 ? 1.2 * Math.max(0, cb - 1) : 0.0;
+                double sa = Math.log1p(Math.max(0, freq[a])) + bonusA - remScale * (offsets[a + 1] - offsets[a] - typed);
+                double sb = Math.log1p(Math.max(0, freq[b])) + bonusB - remScale * (offsets[b + 1] - offsets[b] - typed);
                 int d = Double.compare(sa, sb);
                 return d != 0 ? d : Integer.compare(b, a);
             }
@@ -614,6 +1001,7 @@ public final class Dict {
         int hi = lowerBound(mode, prefix + '\uffff');
         for (int i = lo; i < hi; i++) {
             int e = idx[i];
+            if (properOnly && (offsets[e + 1] - offsets[e]) <= typed) continue;
             if (best.size() < limit) best.add(e);
             else if (worstFirst.compare(e, best.peek()) > 0) {
                 best.poll();
@@ -624,5 +1012,75 @@ public final class Dict {
         java.util.Collections.sort(ordered, java.util.Collections.reverseOrder(worstFirst));
         for (int e : ordered) out.add(new Entry(wordOf(e), keyOf(e), freq[e]));
         return out;
+    }
+
+    /**
+     * Finds dictionary entries whose key in {@code mode} strictly extends {@code prefix}
+     * and whose Han word equals one of {@code targetWords} (e.g. top BigramLm successors
+     * of the preceding committed/decoded word). Uses zero-allocation UTF-8 byte matching
+     * with a 64-bit bloom + length-bitmask prefilter.
+     */
+    public List<Entry> prefixMatchingWords(String prefix, int mode, List<String> targetWords) {
+        if (size == 0 || prefix == null || prefix.isEmpty()
+                || targetWords == null || targetWords.isEmpty()) {
+            return Collections.emptyList();
+        }
+        int tCount = targetWords.size();
+        byte[][] targetBytes = new byte[tCount][];
+        int valid = 0;
+        int lenMask = 0;
+        long bloom = 0L;
+        for (int i = 0; i < tCount; i++) {
+            String w = targetWords.get(i);
+            if (w == null || w.isEmpty()) continue;
+            byte[] b = w.getBytes(UTF8);
+            if (b.length < 3 || b.length > 24) continue;
+            targetBytes[valid++] = b;
+            lenMask |= (1 << b.length);
+            int h = ((b[1] & 0xFF) ^ ((b[2] & 0xFF) * 31) ^ (b[b.length - 1] & 0xFF)) & 63;
+            bloom |= (1L << h);
+        }
+        if (valid == 0) return Collections.emptyList();
+
+        int typed = prefix.length();
+        int[] offsets = offOf(mode);
+        int[] idx = indexOf(mode);
+        int lo = lowerBound(mode, prefix);
+        int hi = lowerBound(mode, prefix + '\uffff');
+        List<Entry> out = new ArrayList<>(Math.min(valid, 16));
+        for (int i = lo; i < hi; i++) {
+            int e = idx[i];
+            if ((offsets[e + 1] - offsets[e]) <= typed) continue;
+            int ws = wordOff[e];
+            int wlen = wordOff[e + 1] - ws;
+            if (wlen < 3 || wlen > 24 || (lenMask & (1 << wlen)) == 0) continue;
+            int h = ((wordData[ws + 1] & 0xFF) ^ ((wordData[ws + 2] & 0xFF) * 31)
+                    ^ (wordData[ws + wlen - 1] & 0xFF)) & 63;
+            if ((bloom & (1L << h)) == 0L) continue;
+            for (int t = 0; t < valid; t++) {
+                byte[] tb = targetBytes[t];
+                if (tb.length != wlen) continue;
+                boolean eq = true;
+                for (int k = 0; k < wlen; k++) {
+                    if (wordData[ws + k] != tb[k]) {
+                        eq = false;
+                        break;
+                    }
+                }
+                if (eq) {
+                    out.add(new Entry(wordOf(e), keyOf(e), freq[e]));
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    private int countChars(int entry) {
+        int s = wordOff[entry], e = wordOff[entry + 1], c = 0;
+        for (int k = s; k < e; k++) {
+            if ((wordData[k] & 0xC0) != 0x80) c++;
+        }
+        return c;
     }
 }

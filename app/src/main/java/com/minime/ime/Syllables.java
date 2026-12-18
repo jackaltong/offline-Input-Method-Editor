@@ -53,6 +53,9 @@ public final class Syllables {
     private static final Set<String> VALID = new HashSet<String>();
     private static final int[][] TRIE_NEXT;
     private static final boolean[] TRIE_END;
+    private static final int[][] T9_NEXT;
+    private static final boolean[] T9_END;
+    private static final boolean[] T9_HAS_CHILD;
     private static final boolean[] VALID_INITIAL = new boolean[26];
 
     private static final String[] NEIGHBOURS = new String[10];
@@ -86,6 +89,34 @@ public final class Syllables {
         }
         TRIE_NEXT = java.util.Arrays.copyOf(next, nodeCount);
         TRIE_END = java.util.Arrays.copyOf(end, nodeCount);
+        int[][] dNext = new int[256][10];
+        boolean[] dEnd = new boolean[256];
+        boolean[] dChild = new boolean[256];
+        int dNodes = 1;
+        for (String s : LIST) {
+            int dNode = 0;
+            for (int i = 0; i < s.length(); i++) {
+                int d = digitOf(s.charAt(i)) - '0';
+                if (d < 2 || d > 9) { dNode = -1; break; }
+                dChild[dNode] = true;
+                int ch = dNext[dNode][d];
+                if (ch == 0) {
+                    if (dNodes >= dNext.length) {
+                        dNext = java.util.Arrays.copyOf(dNext, dNext.length * 2);
+                        for (int k = dNodes; k < dNext.length; k++) dNext[k] = new int[10];
+                        dEnd = java.util.Arrays.copyOf(dEnd, dNext.length);
+                        dChild = java.util.Arrays.copyOf(dChild, dNext.length);
+                    }
+                    ch = dNodes++;
+                    dNext[dNode][d] = ch;
+                }
+                dNode = ch;
+            }
+            if (dNode > 0) dEnd[dNode] = true;
+        }
+        T9_NEXT = java.util.Arrays.copyOf(dNext, dNodes);
+        T9_END = java.util.Arrays.copyOf(dEnd, dNodes);
+        T9_HAS_CHILD = java.util.Arrays.copyOf(dChild, dNodes);
         // 1 2 3
         // 4 5 6
         // 7 8 9
@@ -132,6 +163,30 @@ public final class Syllables {
         return true;
     }
 
+    /** True if {@code digits} is the exact 9-key code of at least one complete pinyin syllable. */
+    public static boolean isT9SyllableCode(String digits) {
+        int node = t9Node(digits);
+        return node > 0 && T9_END[node];
+    }
+
+    /** True if {@code digits} is a strict proper prefix of at least one longer pinyin syllable's 9-key code. */
+    public static boolean isT9ProperPrefix(String digits) {
+        int node = t9Node(digits);
+        return node > 0 && T9_HAS_CHILD[node];
+    }
+
+    private static int t9Node(String digits) {
+        if (digits == null || digits.isEmpty() || digits.length() > MAX_LEN) return 0;
+        int node = 0;
+        for (int i = 0; i < digits.length(); i++) {
+            int d = digits.charAt(i) - '0';
+            if (d < 2 || d > 9) return 0;
+            node = T9_NEXT[node][d];
+            if (node == 0) return 0;
+        }
+        return node;
+    }
+
     /**
      * Zero-allocation extraction of syllable-initial letters from a full-pinyin byte slice
      * (e.g. "zenme", 2 -> "zm"; "xian", 2 -> "xa"). Writes into {@code out[outPos..]} and
@@ -145,7 +200,8 @@ public final class Syllables {
             return 1;
         }
         if (charCount <= len && charCount <= 30
-                && dfsInitials(keyData, off, len, 0, charCount, 0, out, outPos)) {
+                && (dfsInitials(keyData, off, len, 0, charCount, 0, out, outPos, false)
+                        || dfsInitials(keyData, off, len, 0, charCount, 0, out, outPos, true))) {
             return charCount;
         }
         String key = new String(keyData, off, len, java.nio.charset.StandardCharsets.US_ASCII);
@@ -159,7 +215,8 @@ public final class Syllables {
     }
 
     private static boolean dfsInitials(byte[] keyData, int off, int len, int pos,
-                                       int charCount, int depth, byte[] out, int outPos) {
+                                       int charCount, int depth, byte[] out, int outPos,
+                                       boolean allowEng) {
         if (depth == charCount) return pos == len;
         int remChars = charCount - depth;
         int remBytes = len - pos;
@@ -175,10 +232,16 @@ public final class Syllables {
             if (TRIE_END[node]) validMask |= (1 << l);
         }
         if (validMask == 0) return false;
+        if (!allowEng && (validMask & (1 << 3)) != 0
+                && keyData[off + pos] == 'e' && keyData[off + pos + 1] == 'n'
+                && keyData[off + pos + 2] == 'g') {
+            validMask &= ~(1 << 3);
+            if (validMask == 0) return false;
+        }
         out[outPos + depth] = keyData[off + pos];
         for (int l = maxL; l >= 1; l--) {
             if ((validMask & (1 << l)) != 0
-                    && dfsInitials(keyData, off, len, pos + l, charCount, depth + 1, out, outPos)) {
+                    && dfsInitials(keyData, off, len, pos + l, charCount, depth + 1, out, outPos, allowEng)) {
                 return true;
             }
         }
@@ -241,6 +304,72 @@ public final class Syllables {
         for (int l = maxL; l >= tl; l--) {
             if ((validMask & (1 << l)) != 0
                     && dfsMatchTokens(keyData, off, len, pos + l, tokens, idx + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Zero-allocation check whether a dictionary entry's pinyin/T9 slices partition into
+     * {@code tokens.size()} valid Mandarin syllables where syllable {@code j} matches
+     * {@code tokens.get(j)} exactly (when {@code !prefixMode[j]}) or as a strict proper
+     * digit prefix of length {@code > tokens.get(j).length()} (when {@code prefixMode[j]}).
+     */
+    public static boolean matchesT9Tokens(byte[] keyData, byte[] t9Data, int keyOff, int t9Off,
+                                          int len, List<String> tokens, boolean[] prefixMode) {
+        int k = tokens.size();
+        if (k == 0 || prefixMode == null || prefixMode.length != k || len < k || len > k * MAX_LEN) {
+            return false;
+        }
+        String first = tokens.get(0);
+        if (first.isEmpty() || !regionMatchesAscii(t9Data, t9Off, len, 0, first)) return false;
+        if (!prefixMode[k - 1]) {
+            String last = tokens.get(k - 1);
+            int start = len - last.length();
+            if (start < 0 || !regionMatchesAscii(t9Data, t9Off, len, start, last)) return false;
+        }
+        return dfsMatchT9Tokens(keyData, t9Data, keyOff, t9Off, len, 0, tokens, prefixMode, 0);
+    }
+
+    private static boolean dfsMatchT9Tokens(byte[] keyData, byte[] t9Data, int keyOff, int t9Off,
+                                            int len, int pos, List<String> tokens,
+                                            boolean[] prefixMode, int idx) {
+        int k = tokens.size();
+        if (idx == k) return pos == len;
+        int remToks = k - idx;
+        int remBytes = len - pos;
+        if (remBytes < remToks || remBytes > remToks * MAX_LEN) return false;
+        String tok = tokens.get(idx);
+        int tl = tok.length();
+        boolean isPref = prefixMode[idx];
+        if (isPref ? (remBytes <= tl) : (remBytes < tl)) return false;
+        if (!regionMatchesAscii(t9Data, t9Off, len, pos, tok)) return false;
+        if (!isPref) {
+            int node = 0;
+            for (int i = 0; i < tl; i++) {
+                int c = (keyData[keyOff + pos + i] & 0xFF) - 'a';
+                if (c < 0 || c >= 26) return false;
+                node = TRIE_NEXT[node][c];
+                if (node == 0) return false;
+            }
+            if (!TRIE_END[node]) return false;
+            return dfsMatchT9Tokens(keyData, t9Data, keyOff, t9Off, len, pos + tl, tokens, prefixMode, idx + 1);
+        }
+        int node = 0;
+        int validMask = 0;
+        int maxL = Math.min(MAX_LEN, remBytes);
+        for (int l = 1; l <= maxL; l++) {
+            int c = (keyData[keyOff + pos + l - 1] & 0xFF) - 'a';
+            if (c < 0 || c >= 26) break;
+            node = TRIE_NEXT[node][c];
+            if (node == 0) break;
+            if (l > tl && TRIE_END[node]) validMask |= (1 << l);
+        }
+        if (validMask == 0) return false;
+        for (int l = maxL; l > tl; l--) {
+            if ((validMask & (1 << l)) != 0
+                    && dfsMatchT9Tokens(keyData, t9Data, keyOff, t9Off, len, pos + l, tokens, prefixMode, idx + 1)) {
                 return true;
             }
         }
@@ -656,10 +785,12 @@ public final class Syllables {
         cost[n][0] = 0;
         for (int i = n - 1; i >= 0; i--) {
             for (int len = Math.min(MAX_LEN, n - i); len >= 1; len--) {
-                boolean valid = VALID.contains(pinyin.substring(i, i + len));
+                String seg = pinyin.substring(i, i + len);
+                boolean valid = VALID.contains(seg);
                 if (!valid && len != 1) continue;
+                int segCost = valid ? ("eng".equals(seg) ? 5 : 0) : 100;
                 for (int k = 1; k <= n; k++) {
-                    int c = cost[i + len][k - 1] + (valid ? 0 : 100);
+                    int c = cost[i + len][k - 1] + segCost;
                     if (c < cost[i][k]) {
                         cost[i][k] = c;
                         back[i][k] = len;

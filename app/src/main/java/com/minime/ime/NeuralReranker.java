@@ -47,22 +47,66 @@ public final class NeuralReranker {
     private static native double[] nativeScoreBatch(
             long handle, int[] ctxTokens, int[] flatCandTokens, int[] candOffsets, long budgetMs);
     private static native boolean nativeVerifyApp(Object context);
-    private static native void nativeUnmaskAsset(byte[] buf, int off, int len, long salt);
+    private static native long nativeMencOpen(Object context, byte[] headerBytes, String expectedName);
+    private static native int nativeMencDecryptChunk(
+            long handle, int chunkIndex, byte[] ctWithTag, int plainLen, byte[] plainOut, boolean isFinal);
+    private static native void nativeMencClose(long handle);
+    /* Host-only test hooks (registered ONLY when compiled with -DMINIIME_HOST_TEST). */
+    private static native void nativeHostSetTestEnv(byte[] cert32, String mapsPath);
+    private static native int nativeHostSelftestCrypto();
 
-    /** Verifies release APK signing certificate inside native code; passes in debug/JVM tests. */
+    /**
+     * Verifies release APK signing certificate inside native code:
+     *   - Release APK (BuildFlags.REQUIRE_NATIVE_INTEGRITY == true): fails closed if .so is missing
+     *     or signing cert definitely mismatches; tolerates rare ROM PackageManager API exceptions.
+     *   - Debug / Fork / JVM builds (REQUIRE_NATIVE_INTEGRITY == false): passes through cleanly.
+     */
     static boolean verifyAppIntegrity(Object context) {
-        if (!NATIVE_AVAILABLE) return true;
+        if (!NATIVE_AVAILABLE) return !BuildFlags.REQUIRE_NATIVE_INTEGRITY;
         try {
             return nativeVerifyApp(context);
         } catch (Throwable t) {
-            return false;
+            return !BuildFlags.REQUIRE_NATIVE_INTEGRITY;
         }
     }
 
-    /** In-place native keystream unmasking for protected assets (zero heap overhead). */
-    static void unmaskAsset(byte[] buf, int off, int len, long salt) {
-        if (!NATIVE_AVAILABLE || buf == null || len <= 0) return;
-        nativeUnmaskAsset(buf, off, len, salt);
+    /** Opens a Stage-B native MENC-Seal v2 streaming decrypt handle (DEK never leaves C). */
+    static long mencOpen(Object context, byte[] headerBytes, String expectedName) {
+        if (!NATIVE_AVAILABLE) return 0L;
+        try {
+            return nativeMencOpen(context, headerBytes, expectedName);
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
+
+    /** Authenticates and decrypts one sequential MENC-Seal v2 chunk inside native C. */
+    static int mencDecryptChunk(long handle, int chunkIndex, byte[] ctWithTag,
+                                int plainLen, byte[] plainOut, boolean isFinal) {
+        if (!NATIVE_AVAILABLE || handle == 0L) return -1;
+        try {
+            return nativeMencDecryptChunk(handle, chunkIndex, ctWithTag, plainLen, plainOut, isFinal);
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** Securely wipes native DEK state and frees handle. */
+    static void mencClose(long handle) {
+        if (!NATIVE_AVAILABLE || handle == 0L) return;
+        try {
+            nativeMencClose(handle);
+        } catch (Throwable ignored) {}
+    }
+
+    /** Host-JVM test helper ONLY (stripped by R8 in release APK). */
+    public static void hostSetMencTestEnv(byte[] cert32, String mapsPath) {
+        if (NATIVE_AVAILABLE) nativeHostSetTestEnv(cert32, mapsPath);
+    }
+
+    /** Host-JVM test helper ONLY (stripped by R8 in release APK). */
+    public static int hostSelftestCrypto() {
+        return NATIVE_AVAILABLE ? nativeHostSelftestCrypto() : -99;
     }
 
     private int vocabSize, nLayer, nHead, nEmbd, headDim, maxCtx, ffnDim;

@@ -199,4 +199,33 @@ public final class EditUndoStack {
         }
         return new SelectionResult(-1, target, target);
     }
+
+    /** Plan-B instant undo window: only Space-committed T9 corrections within 2s restore on Backspace. */
+    public static final long SPACE_CORRECTION_UNDO_WINDOW_MS = 2000L;
+
+    /**
+     * Decides whether tapping Backspace immediately after committing a candidate should
+     * pull the word back into raw pinyin editing (Plan B):
+     *   1) must be a 9-key auto-corrected candidate;
+     *   2) must have been committed via the Space key (never explicit finger tap);
+     *   3) must occur within {@link #SPACE_CORRECTION_UNDO_WINDOW_MS} (2 seconds).
+     */
+    public static boolean shouldRestoreOnBackspace(boolean wasCorrection, boolean viaSpace,
+                                                   long committedAtMs, long nowMs) {
+        if (!wasCorrection || !viaSpace || committedAtMs <= 0L) return false;
+        long elapsed = nowMs - committedAtMs;
+        return elapsed >= 0L && elapsed <= SPACE_CORRECTION_UNDO_WINDOW_MS;
+    }
+
+    /**
+     * Formats the contextual edit-panel re-edit button label in plain Chinese,
+     * showing the exact just-committed word (e.g. {@code 撤回重选「到手收入」}).
+     */
+    public static String formatReeditLabel(String committedWord) {
+        if (committedWord == null) return "撤回重选";
+        String clean = committedWord.replace('\r', ' ').replace('\n', ' ').trim();
+        if (clean.isEmpty()) return "撤回重选";
+        if (clean.length() > 4) clean = clean.substring(0, 4) + "…";
+        return "撤回重选「" + clean + "」";
+    }
 }

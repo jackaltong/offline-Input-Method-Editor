@@ -3,6 +3,7 @@
 *.apk
 !releases/**/*.apk
 *.apk.idsig
+mapping-*.txt
 
 # 编译中间文件
 *.class

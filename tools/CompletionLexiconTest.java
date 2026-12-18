@@ -56,7 +56,23 @@ public final class CompletionLexiconTest {
             throw new AssertionError("invalid asset accepted");
         } catch (IOException expected) { }
         check(before == en.size(), "atomic loading");
+        // EnglishFontStyle round-trip across all 5 styles (default, bold, script/花体, magazine/杂志斜体, italic)
+        String sample = "HelloWorld Abc xyz hH 2026!";
+        for (int st = 0; st < EnglishFontStyle.STYLE_COUNT; st++) {
+            String enc = EnglishFontStyle.encode(sample, st);
+            if (st == EnglishFontStyle.STYLE_DEFAULT) {
+                check(sample.equals(enc), "default font unchanged");
+            } else {
+                check(!sample.equals(enc), "fancy font style " + st + " transforms ASCII");
+            }
+            check(sample.equals(EnglishFontStyle.decodeToAscii(enc)),
+                    "fancy font style " + st + " lossless decode: " + enc);
+            String styledHel = EnglishFontStyle.encode("hel", st);
+            String decPrefix = CompletionLexicon.extractEnglishPrefix(
+                    EnglishFontStyle.decodeToAscii("Say " + styledHel));
+            check("hel".equals(decPrefix), "fancy font prefix extraction style=" + st + " got=" + decPrefix);
+        }
         System.out.println("CompletionLexiconTest PASS: " + en.size() + " English words; "
-                + checked + " mixed words selectable in full/T9; case/raw/invalid-asset checks");
+                + checked + " mixed words selectable in full/T9; case/raw/invalid-asset/fancy-font checks");
     }
 }

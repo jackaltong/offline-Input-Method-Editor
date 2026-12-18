@@ -50,7 +50,7 @@ bash tools/build_apk.sh
 
 输出为 `MiniIME.apk`。支持 `OUT` 指定中间目录、`APK_OUT` 指定 APK 路径。构建会清空 `OUT`，请为其指定专用目录。
 
-构建第一步会调用 `tools/lock_assets.py`（需要 Agent 应用侧 `AssetCodec` / `minime_lm.c` 配套）封装私有数据资产：`dict.bin`、`bigram.bgq`、重排模型与皮肤使用 MNB1，`english.tsv` 等文本词表使用 MNB2；`NOTICE.txt` 与 `licenses/` 许可原文保持明文，以保证开源署名可读。设 `DISABLE_ASSET_LOCK=1` 可跳过封装（仅用于本地调试），`ASSET_KEY_HEX`（32 位十六进制）可固定封装密钥；未指定时每次构建随机生成。
+构建第一步会调用 `tools/MencPacker.java`（配套 `ProtectedAssetStore` / `minime_lm.c` / `menc_seal.h`）以 MENC-Seal v2 封装资产：7 份开源数据资产（`dict.bin`、`bigram.bgq`、`charlm.bin`、`reranker-4m.safetensors`、`next_phrases.tsv`、`english.tsv`、`stocks.tsv`）与 `NOTICE.txt`、`licenses/` 全部保持明文并写入 `asset_manifest.json` SHA-256 校验；仅项目原创资产（`mixed.tsv`、`skins/*.jpg`）采用原生三因子 AES-256-GCM 封装。设 `DISABLE_ASSET_LOCK=1` 可跳过封装（仅用于本地调试）。
 
 发布签名密钥**不在仓库中**，通过环境变量指定：
 
@@ -64,7 +64,7 @@ bash tools/build_apk.sh
 
 ## 词库维护
 
-随包 `dict.bin` 共 505,568 条“词＋读音”记录。第三列是排序权重。构建顺序为：
+随包 `dict.bin` 共 505,979 条“词＋读音”记录。第三列是排序权重。构建顺序为：
 
 1. `tools/build_dict.py` 从 CC-CEDICT、phrase-pinyin-data、pinyin-data、jieba 生成基础词库；
 2. `tools/expand_dictionary.py` 合入 THUOCL 分类词表、行政区划与维护场景词（`expanded.tsv`）；

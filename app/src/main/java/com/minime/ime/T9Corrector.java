@@ -382,7 +382,7 @@ public final class T9Corrector {
                 if (!ents.isEmpty()) {
                     List<PinyinEngine.Cand> exactHits = new ArrayList<PinyinEngine.Cand>(ents.size());
                     for (Dict.Entry ent : ents) {
-                        if (!needLockFilter || PinyinEngine.allowed(ent, s, locks, noBreaks)) {
+                        if (!needLockFilter || engine.allowed(ent, s, locks, noBreaks)) {
                             exactHits.add(engine.makeWord(ent, 0.0, 0));
                         }
                     }
@@ -513,15 +513,21 @@ public final class T9Corrector {
         }
         if (ents.size() <= 8) {
             for (Dict.Entry ent : ents) {
-                if (locks == null || PinyinEngine.allowed(ent, start, locks, breaks)) {
-                    list.add(engine.makeWord(ent, cost, events));
+                if (locks == null || engine.allowed(ent, start, locks, breaks)) {
+                    double extra = (end - start > code.length() && start == 0
+                            && ent.word.codePointCount(0, ent.word.length()) == 1
+                            && cost >= INS_ADJ - 0.1) ? 2.4 : 0.0;
+                    list.add(engine.makeWord(ent, cost + extra, events));
                 }
             }
         } else {
             List<PinyinEngine.Cand> tmp = new ArrayList<PinyinEngine.Cand>(ents.size());
             for (Dict.Entry ent : ents) {
-                if (locks == null || PinyinEngine.allowed(ent, start, locks, breaks)) {
-                    tmp.add(engine.makeWord(ent, cost, events));
+                if (locks == null || engine.allowed(ent, start, locks, breaks)) {
+                    double extra = (end - start > code.length() && start == 0
+                            && ent.word.codePointCount(0, ent.word.length()) == 1
+                            && cost >= INS_ADJ - 0.1) ? 2.4 : 0.0;
+                    tmp.add(engine.makeWord(ent, cost + extra, events));
                 }
             }
             Collections.sort(tmp);

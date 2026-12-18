@@ -1,4 +1,4 @@
-MiniIME — Legal, License, and Third-Party Data Notices (v1.46.2 Clean-Room Edition)
+MiniIME — Legal, License, and Third-Party Data Notices (v1.58.2 Clean-Room Edition)
 ===================================================================================
 
 Application Code & Architecture Separation
@@ -35,9 +35,10 @@ Bundled Data Assets & License Summary
 -------------------------------------
 1. `app/src/main/assets/dict.bin` (Derived Compilation — CC BY-SA 4.0)
    Built by `tools/build_dict.py` and `tools/update_dict.py` from the open-licensed
-   sources in items 1–9 below (including modern 2022–2024 multi-character corpus
-   frequencies and filtered new words from `FineWeb-2 cmn_Hani` [ODC-By 1.0] and
-   `OPUS-OpenSubtitles` [CC BY 4.0]) plus project-authored editorial supplements
+   sources in items 1–9 below (including modern 2022–2026 multi-character corpus
+   frequencies and curated new-word vocabulary derived from `FineWeb-2 cmn_Hani`
+   [ODC-By 1.0], `OPUS-OpenSubtitles` [CC BY 4.0], `Wikidata` [CC0 1.0], and
+   `Chinese Wikipedia` [CC BY-SA 4.0]) plus project-authored editorial supplements
    (`colloquial.tsv`, `colloquial-patterns.tsv`, `polyphonic-corrections.tsv`,
    `input-and-editing.tsv`, `everyday-life.tsv`, `conversation-ranking.tsv`,
    `editorial-ranking.tsv`, `financial-*.tsv`, and `bigram-supplement.tsv`).
@@ -65,6 +66,17 @@ Bundled Data Assets & License Summary
    - Full corpus shard provenance and SHA-256 manifest:
      `tools/lexicon/licenses/corpus_provenance.json` (APK: `assets/licenses/corpus_provenance.json`)
    Contains zero Wikipedia / zero CC BY-SA 4.0 data.
+
+2b. `app/src/main/assets/charlm.bin` (Compact Character Trigram LM — ODC-By 1.0 + CC BY 4.0)
+   Quantized CTL2 CSR character trigram model (4,000 Simplified Han vocab /
+   140,000 bigrams / 240,000 trigrams) built by `tools/build_charlm.py` from
+   the same zero-ShareAlike modern Chinese corpora as `bigram.bgq`:
+   - `OPUS-OpenSubtitles` (`zh_cn` Simplified Chinese conversational subtitles):
+     Creative Commons Attribution 4.0 International (CC BY 4.0)
+   - `HuggingFaceFW/fineweb-2` (`cmn_Hani` Simplified subset):
+     Open Data Commons Attribution License 1.0 (ODC-By 1.0)
+   Strictly disjoint from `tools/eval/gold_modern_{dev,test}.tsv`; stored in
+   plaintext with SHA-256 verification in `asset_manifest.json` (zero DRM).
 
 3. `app/src/main/assets/reranker-4m.safetensors` (Apache-2.0 Weights)
    4M-parameter INT8-quantized causal LM reranker (`chinese-ime-lm` v1).

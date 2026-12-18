@@ -143,6 +143,31 @@ public final class EditControlTest {
         check("surrogate emoji selected whole", "😊".equals(selectedSlice(withEmoji, eLeft)),
                 "got=" + selectedSlice(withEmoji, eLeft));
 
+        // 8. Plan B correction backspace undo window (Space-only + <=2000ms) & contextual reedit label
+        check("Plan B: Space + T9 correction within 500ms restores",
+                EditUndoStack.shouldRestoreOnBackspace(true, true, 10000L, 10500L), "expected true");
+        check("Plan B: Space + T9 correction at exact 2000ms boundary restores",
+                EditUndoStack.shouldRestoreOnBackspace(true, true, 10000L, 12000L), "expected true");
+        check("Plan B: Space + T9 correction after 2001ms deletes normally",
+                !EditUndoStack.shouldRestoreOnBackspace(true, true, 10000L, 12001L), "expected false");
+        check("Plan B: Explicit finger tap on T9 correction NEVER restores on backspace",
+                !EditUndoStack.shouldRestoreOnBackspace(true, false, 10000L, 10200L), "expected false");
+        check("Plan B: Space on normal non-correction word NEVER restores on backspace",
+                !EditUndoStack.shouldRestoreOnBackspace(false, true, 10000L, 10200L), "expected false");
+        check("Plan B: Invalid/negative clock delta NEVER restores",
+                !EditUndoStack.shouldRestoreOnBackspace(true, true, 10000L, 9999L)
+                        && !EditUndoStack.shouldRestoreOnBackspace(true, true, 0L, 500L),
+                "expected false");
+        check("Reedit label shows exact short word",
+                "撤回重选「到手收入」".equals(EditUndoStack.formatReeditLabel("到手收入")),
+                "got=" + EditUndoStack.formatReeditLabel("到手收入"));
+        check("Reedit label truncates long word cleanly",
+                "撤回重选「今天天气…」".equals(EditUndoStack.formatReeditLabel("今天天气很好")),
+                "got=" + EditUndoStack.formatReeditLabel("今天天气很好"));
+        check("Reedit label handles blank gracefully",
+                "撤回重选".equals(EditUndoStack.formatReeditLabel("  ")),
+                "got=" + EditUndoStack.formatReeditLabel("  "));
+
         System.out.printf("EditControlTest %s: %d checks (%d failures)%n",
                 failures == 0 ? "PASS" : "FAIL", checks, failures);
         if (failures > 0) System.exit(1);

@@ -2,6 +2,7 @@
 """Apply maintained clean-room phrases and open-lexicon expansions to MIME1."""
 import argparse
 import pathlib
+import re
 import struct
 
 SUPPLEMENT = pathlib.Path(__file__).with_name("colloquial.tsv")
@@ -125,6 +126,9 @@ def corpus_frequencies():
             word, weight = line.split("\t")[:2]
             if len(word) >= 2:
                 modern_multi[word] = max(modern_multi.get(word, 0), int(weight))
+    # Only use FINEWEB_NEWWORDS to refresh words already attested in wordfreq/fineweb-multi
+    # (capped conservatively); unattested mined n-grams (web-novel names, substring fragments)
+    # must never inject raw 1000..4000 weights into the calibrated 1e8 frequency table.
     if FINEWEB_NEWWORDS.exists():
         for line in FINEWEB_NEWWORDS.read_text(encoding="utf-8").splitlines():
             if not line or line.startswith("#"):
@@ -132,7 +136,8 @@ def corpus_frequencies():
             parts = line.split("\t")
             if len(parts) >= 3 and len(parts[0]) >= 2:
                 word, weight = parts[0], int(parts[2])
-                modern_multi[word] = max(modern_multi.get(word, 0), weight)
+                if word in freqs:
+                    modern_multi[word] = max(modern_multi.get(word, 0), weight)
     for word, fw in modern_multi.items():
         old = freqs.get(word, 0)
         if old == 0:
@@ -235,6 +240,76 @@ LITERARY_ZHUO_WORDS = (
     "执着", "沉着", "附着", "粘着", "色素沉着",
 )
 
+# Explicit black-gray / adult SEO spam phrases mined from raw web crawls to purge completely.
+SPAM_BLACKLIST_PREFIXES = (
+    "包养网", "包养价", "包养故", "包养感", "包养金", "包养妹", "包养管",
+    "包养软", "包养女", "包养条", "包养包", "短期包养", "大肉棒",
+)
+
+# Explicit adult / sexual / prostitution / gambling words kept selectable on exact 26-key
+# input but capped so they never hijack ambiguous T9 / prefix / fuzzy first-page slots.
+SENSITIVE_CAP_WORDS = frozenset({
+    "包养", "妓女", "嫖娼", "卖淫", "援交", "裸聊", "约炮", "迷奸", "强奸", "轮奸",
+    "乱伦", "淫荡", "肉棒", "阴茎", "阴道", "做爱", "性交", "性交易", "强奸犯",
+    "赌场", "博彩", "六合彩", "时时彩", "裸贷", "代孕",
+})
+
+# Uncalibrated non-wordfreq substring fragments / transliteration tails that hijack T9 buckets.
+BROKEN_FRAGMENT_WORDS = frozenset({
+    "个月", "件事", "句话", "场比赛", "家公司", "些东西", "些什么", "年版", "年以来",
+    "分之", "率高", "率低", "南省", "委书记", "副书记", "学研究", "日起", "月间",
+    "时许", "等国", "斯坦", "姆斯", "格兰", "格尔", "奥斯", "莫斯", "斯卡", "弗兰",
+    "伯特", "布莱", "尔夫", "安德", "中有", "人有", "之初", "而成", "最具", "一词",
+    "一职", "一书", "各有", "其为", "极高", "较高", "较低", "较小", "将其", "让人",
+    "量较", "越高", "较多",
+})
+
+# Archaic /训诂 / vulgar single-char secondary readings that accidentally inherited primary freq.
+ARCHAIC_POLYPHONIC_CAPS = {
+    ("圣", "ku"): 8,
+    ("厂", "han"): 8,
+    ("追", "dui"): 8,
+    ("鸟", "diao"): 12,
+    ("六", "lu"): 24,
+    ("合", "ge"): 24,
+    ("属", "zhu"): 24,
+    ("度", "duo"): 24,
+    ("弄", "long"): 24,
+    ("脚", "jue"): 24,
+    ("赚", "zuan"): 16,
+}
+
+
+def _maintained_curated_words():
+    words = set()
+    for path in (SUPPLEMENT, INPUT_EDITING, EVERYDAY_LIFE, COLLOQUIAL_PATTERNS,
+                 CONVERSATION_REFERENCE, EDITORIAL_RANKING):
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line and not line.startswith("#"):
+                    words.add(line.split("\t")[0])
+    for path in (FINANCIAL_VOCABULARY, pathlib.Path(__file__).with_name("lexicon") / "acceptance.tsv"):
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line and not line.startswith("#"):
+                    parts = line.split("\t")
+                    if len(parts) >= 2:
+                        words.add(parts[1])
+    if EXPANSION.exists():
+        for line in EXPANSION.read_text(encoding="utf-8").splitlines():
+            if line and not line.startswith("#") and "\tMiniIME-maintained\t" in line:
+                words.add(line.split("\t")[0])
+    return words
+
+
+def _bigram_supplement_words():
+    words = set()
+    if BIGRAM_SUPPLEMENT.exists():
+        for line in BIGRAM_SUPPLEMENT.read_text(encoding="utf-8").splitlines():
+            if line and not line.startswith("#"):
+                words.add(line.split("\t")[0])
+    return words
+
 
 def _is_gb2312(ch):
     try:
@@ -245,12 +320,70 @@ def _is_gb2312(ch):
 
 
 def apply_systemic_cleanup(records, frequencies):
+    # 0. Purge illegal non-pinyin garbage keys (e.g. 'xx') and black-gray SEO spam entries,
+    #    and repair non-final '儿' words mis-keyed with bare 'r' instead of 'er'
+    #    (e.g. 儿童医院 rtongyiyuan -> ertongyiyuan, 幼儿教育 yourjiaoyu -> youerjiaoyu).
+    repaired_er = {}
+    for (word, key), freq in list(records.items()):
+        if key == "xx" or any(word.startswith(p) for p in SPAM_BLACKLIST_PREFIXES):
+            del records[word, key]
+            continue
+        if len(word) >= 2 and "儿" in word[:-1]:
+            fixed = key
+            if (word.startswith("儿") and fixed.startswith("r")
+                    and not fixed.startswith(("er", "ra", "re", "ri", "ro", "ru"))):
+                fixed = "er" + fixed[1:]
+            for pre_ch, pat, rep in (
+                ("幼儿", r"your(?!e)", "youer"),
+                ("小儿", r"xiaor(?!e)", "xiaoer"),
+                ("少儿", r"shaor(?!e)", "shaoer"),
+                ("婴儿", r"yingr(?!e)", "yinger"),
+                ("孤儿", r"gur(?!e)", "guer"),
+                ("女儿", r"nvr(?!e)", "nver"),
+                ("年儿", r"nianr(?!e)", "nianer"),
+                ("儿", r"(?<!e)rtong", "ertong"),
+                ("儿", r"(?<!e)rzi", "erzi"),
+            ):
+                if pre_ch in word:
+                    fixed = re.sub(pat, rep, fixed)
+            if fixed != key:
+                del records[word, key]
+                repaired_er[word, fixed] = max(repaired_er.get((word, fixed), 0), records.get((word, fixed), 0), freq)
+    records.update(repaired_er)
+
     # 1. Cap uncalibrated non-GB2312 mojibake / rare traditional single characters
     #    that are absent from wordfreq.tsv and would otherwise hijack common syllables.
     for (word, key), freq in list(records.items()):
         if (len(word) == 1 and freq > 8 and word not in frequencies
                 and not _is_gb2312(word)):
             records[word, key] = 4
+
+    # 1b. Calibrate multi-character entries absent from corpus frequencies (wordfreq + fineweb-multi)
+    #     and absent from maintained human supplements so unnormalized THUOCL / web-novel / fragment
+    #     counts (e.g. 李慕=1866, 林羽=1688, 墨族=1520, 南省=4000, 年版=2800) never hijack real words.
+    curated_words = _maintained_curated_words()
+    bg_supp_words = _bigram_supplement_words()
+    for (word, key), freq in list(records.items()):
+        if (word, key) in ARCHAIC_POLYPHONIC_CAPS:
+            records[word, key] = min(freq, ARCHAIC_POLYPHONIC_CAPS[word, key])
+            continue
+        if word in SENSITIVE_CAP_WORDS:
+            records[word, key] = min(freq, 18)
+            continue
+        if len(word) < 2 or word in curated_words:
+            continue
+        if word in BROKEN_FRAGMENT_WORDS:
+            records[word, key] = min(freq, 16)
+            continue
+        if word not in frequencies:
+            if word in bg_supp_words:
+                # Preserve clean-room spoken 2-char combos (这是/这一/有个/我要/很难/两人/多人/号线)
+                # at a gentle conversational weight that doesn't crush real nouns.
+                records[word, key] = min(freq, 240)
+            elif len(word) == 2:
+                records[word, key] = min(freq, 26)
+            else:
+                records[word, key] = min(freq, 140)
 
     # 2. Systemic Mandarin polyphonic & erhua reading expansions:
     #    fixes whole morphological families missed by legacy CC-CEDICT/compose_key builds.

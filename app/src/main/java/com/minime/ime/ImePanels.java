@@ -127,6 +127,7 @@ final class ImePanels {
         Context c = root.getContext();
         if (root instanceof CursorPadView) ((CursorPadView)root).setTheme(t);
         else if (root instanceof AnimatedSwitchView) ((AnimatedSwitchView)root).setTheme(t);
+        else if (root instanceof OneHandedStageView) ((OneHandedStageView)root).setTheme(t);
         else if (root instanceof Button) styleButton((Button)root, t);
         else if (root instanceof TextView) ((TextView)root).setTextColor(panelText(c, t));
         if (root instanceof SeekBar) {
@@ -143,7 +144,8 @@ final class ImePanels {
                          Runnable clear, Runnable editing, Runnable chooseBackground,
                          Runnable reloadBackground, Runnable onAiRerankChanged,
                          Runnable onFrequentHintChanged, Runnable onKeepScreenOnChanged,
-                         Runnable onSelectOnMoveChanged, Runnable onAutoCapChanged) {
+                         Runnable onSelectOnMoveChanged, Runnable onAutoCapChanged,
+                         Runnable onSeniorUpper26Changed) {
         LinearLayout body = column(c);
         body.setPadding(0, 0, 0, 0);
         final View[] root = {null};
@@ -247,6 +249,15 @@ final class ImePanels {
                     if (onKeepScreenOnChanged != null) onKeepScreenOnChanged.run();
                 },
                 theme, experienceRecolor, openInfo, true);
+        addSwitchRow(c, uiCard, "26 键拼音大写（老年模式）",
+                "开启后，26 键中文拼音键盘上的所有字母以更醒目的视觉大写展示，方便长辈和视力偏弱用户辨认；仅改变键盘显示样式，不影响正常拼音输入。",
+                prefs.getBoolean("senior_upper_26", false),
+                () -> prefs.getBoolean("senior_upper_26", false),
+                enabled -> {
+                    prefs.edit().putBoolean("senior_upper_26", enabled).apply();
+                    if (onSeniorUpper26Changed != null) onSeniorUpper26Changed.run();
+                },
+                theme, experienceRecolor, openInfo, true);
 
         // Group 3: Compact tools row (2 side-by-side actions)
         TextView toolsLabel = text(c, experience, "工具与维护");
@@ -255,7 +266,7 @@ final class ImePanels {
         toolsLabel.setPadding(dp(c, 4), dp(c, 8), dp(c, 4), dp(c, 3));
         experienceRecolor.add(() -> toolsLabel.setTextColor(panelMuted(c, theme)));
         LinearLayout expTools = row(c, experience);
-        button(c, expTools, "文本编辑  ›", editing);
+        button(c, expTools, "词库管理  ›", editing);
         Button clearButton = button(c, expTools, "清除学习词库", clear);
         clearButton.setOnClickListener(v -> {
             clear.run(); clearButton.setText("✓ 词库已清除");
@@ -352,29 +363,78 @@ final class ImePanels {
         }
         TextView skinNote = text(c, background, "动态特效皮肤（选动态皮肤时自动隐藏本地照片）");
         skinNote.setTextSize(13);
-        final Button[] skinButtons = new Button[DynamicSkinRenderer.SKIN_IDS.length];
+        LinearLayout skinGridContainer = column(c);
+        background.addView(skinGridContainer);
+        final java.util.List<Button> skinButtons = new java.util.ArrayList<>();
+        final java.util.List<String> skinButtonIds = new java.util.ArrayList<>();
+        final java.util.List<String> skinButtonLabels = new java.util.ArrayList<>();
         Runnable updateSkinLabels = () -> {
             String active = DynamicSkinRenderer.currentId(c);
             int ac = panelAccent(c, theme);
             int fg = panelText(c, theme);
-            for (int i = 0; i < skinButtons.length; i++) {
-                boolean on = DynamicSkinRenderer.SKIN_IDS[i].equals(active);
-                skinButtons[i].setText((on ? "✓ " : "") + DynamicSkinRenderer.SKIN_LABELS[i]);
-                skinButtons[i].setTextColor(on ? ac : fg);
+            for (int i = 0; i < skinButtons.size(); i++) {
+                boolean on = skinButtonIds.get(i).equals(active);
+                skinButtons.get(i).setText((on ? "✓ " : "") + skinButtonLabels.get(i));
+                skinButtons.get(i).setTextColor(on ? ac : fg);
             }
         };
         updateSkinLabelsRef[0] = updateSkinLabels;
-        for (int i = 0; i < DynamicSkinRenderer.SKIN_IDS.length; i += 2) {
-            LinearLayout skinRow = row(c, background);
-            for (int j = 0; j < 2 && i + j < DynamicSkinRenderer.SKIN_IDS.length; j++) {
-                final int idx = i + j;
-                skinButtons[idx] = button(c, skinRow, DynamicSkinRenderer.SKIN_LABELS[idx], () -> {
-                    DynamicSkinRenderer.saveId(c, DynamicSkinRenderer.SKIN_IDS[idx]);
-                    reloadBackground.run();
-                    refresh.run();
-                });
+        Runnable rebuildSkinGrid = () -> {
+            skinGridContainer.removeAllViews();
+            skinButtons.clear();
+            skinButtonIds.clear();
+            skinButtonLabels.clear();
+            String[] availIds = DynamicSkinRenderer.availableSkinIds(c);
+            String[] availLabels = DynamicSkinRenderer.availableSkinLabels(c);
+            for (int i = 0; i < availIds.length; i += 2) {
+                LinearLayout skinRow = row(c, skinGridContainer);
+                for (int j = 0; j < 2 && i + j < availIds.length; j++) {
+                    final String sId = availIds[i + j];
+                    final String sLabel = availLabels[i + j];
+                    Button sb = button(c, skinRow, sLabel, () -> {
+                        DynamicSkinRenderer.saveId(c, sId);
+                        reloadBackground.run();
+                        refresh.run();
+                    });
+                    skinButtons.add(sb);
+                    skinButtonIds.add(sId);
+                    skinButtonLabels.add(sLabel);
+                }
             }
-        }
+            spaceSettings(skinGridContainer);
+            recolor(skinGridContainer, theme);
+            updateSkinLabels.run();
+        };
+        rebuildSkinGrid.run();
+
+        // Easter egg & future paid-skin entry: long-press the "背景" tab in Settings
+        tabButtons[1].setOnLongClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            selectedTab[0] = 1;
+            for (int j = 0; j < 3; j++) pages[j].setVisibility(j == 1 ? View.VISIBLE : View.GONE);
+            tabStyle.run();
+            showRedeemCodeOverlay(c, overlayHost, theme, unlockedSkinId -> {
+                DynamicSkinRenderer.saveId(c, unlockedSkinId);
+                rebuildSkinGrid.run();
+                reloadBackground.run();
+                refresh.run();
+            });
+            return true;
+        });
+
+        // Easter egg & keystroke sound-pack entry: long-press the "体验" tab in Settings
+        tabButtons[2].setOnLongClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            selectedTab[0] = 2;
+            for (int j = 0; j < 3; j++) pages[j].setVisibility(j == 2 ? View.VISIBLE : View.GONE);
+            tabStyle.run();
+            if (KeySoundEngine.isUnlocked(c)) {
+                showSoundPickerOverlay(c, overlayHost, theme);
+            } else {
+                showSoundRedeemOverlay(c, overlayHost, theme);
+            }
+            return true;
+        });
         TextView imageNote = text(c, background, KeyboardBackground.exists(c)
                 ? "本地图片 · 仅保存在本机（关闭动态皮肤后生效）" : "本地图片 · 把喜欢的风景，放进键盘");
         imageNote.setTextSize(13);
@@ -634,6 +694,973 @@ final class ImePanels {
         cardLp.setMargins(dp(c, 22), dp(c, 12), dp(c, 22), dp(c, 12));
         scrim.addView(card, cardLp);
         host.addView(scrim, new android.widget.FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private interface RedeemUnlockCallback {
+        void onUnlocked(String skinId);
+    }
+
+    /**
+     * In-panel hidden/premium skin redeem code overlay (triggered by long-pressing "背景" in Settings).
+     * Includes a compact built-in QWERTY/123 mini-keypad + 1-tap clipboard paste so users can enter
+     * redeem codes seamlessly inside the IME window without focus-stealing or leaving the current app.
+     */
+    private static void showRedeemCodeOverlay(Context c, android.widget.FrameLayout host,
+                                              KeyboardTheme theme,
+                                              RedeemUnlockCallback onUnlocked) {
+        final String tag = "redeem_code_overlay";
+        View existing = host.findViewWithTag(tag);
+        if (existing != null) host.removeView(existing);
+
+        android.widget.FrameLayout scrim = new android.widget.FrameLayout(c);
+        scrim.setTag(tag);
+        scrim.setBackgroundColor(0xB8000000);
+        scrim.setClickable(true);
+        scrim.setOnClickListener(v -> host.removeView(scrim));
+
+        LinearLayout card = new LinearLayout(c);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(c, 10), dp(c, 9), dp(c, 10), dp(c, 8));
+        card.setClickable(true);
+
+        boolean dyn = isDynamicSkin(c);
+        int modalSurf = dyn ? 0xF5141C2D : theme.surface();
+        int modalText = panelText(c, theme);
+        int modalMuted = panelMuted(c, theme);
+        int modalAccent = panelAccent(c, theme);
+        int keyFill = dyn ? 0x2BFFFFFF : KeyboardTheme.blend(theme.surface(), theme.text(), 0.08f);
+        int keyStroke = dyn ? 0x33FFFFFF : KeyboardTheme.blend(theme.surface(), theme.text(), 0.14f);
+
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(modalSurf);
+        cardBg.setCornerRadius(dp(c, 13));
+        cardBg.setStroke(dp(c, 1), dyn ? 0x44FFFFFF : KeyboardTheme.blend(theme.background, theme.accent, 0.35f));
+        card.setBackground(cardBg);
+
+        // Header: title + Paste pill + Close button
+        LinearLayout header = new LinearLayout(c);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        card.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView titleView = new TextView(c);
+        titleView.setText("🎁 皮肤兑换码");
+        titleView.setTextSize(14f);
+        titleView.setTypeface(null, android.graphics.Typeface.BOLD);
+        titleView.setTextColor(modalText);
+        header.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        final StringBuilder codeBuf = new StringBuilder();
+        final TextView codeBox = new TextView(c);
+        final TextView feedback = new TextView(c);
+
+        Runnable syncCodeDisplay = () -> {
+            if (codeBuf.length() == 0) {
+                codeBox.setText("请输入兑换码（支持粘贴）");
+                codeBox.setTextColor(modalMuted);
+            } else {
+                codeBox.setText(codeBuf.toString() + "▏");
+                codeBox.setTextColor(modalText);
+            }
+        };
+
+        TextView pasteBtn = new TextView(c);
+        pasteBtn.setText("粘贴");
+        pasteBtn.setTextSize(11.5f);
+        pasteBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+        pasteBtn.setTextColor(modalAccent);
+        pasteBtn.setPadding(dp(c, 9), dp(c, 3), dp(c, 9), dp(c, 3));
+        GradientDrawable pasteBg = new GradientDrawable();
+        pasteBg.setColor(dyn ? 0x22FFFFFF : KeyboardTheme.blend(theme.surface(), theme.accent, 0.14f));
+        pasteBg.setCornerRadius(dp(c, 7));
+        pasteBtn.setBackground(pasteBg);
+        pasteBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            try {
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null
+                        && cm.getPrimaryClip().getItemCount() > 0) {
+                    CharSequence clip = cm.getPrimaryClip().getItemAt(0).coerceToText(c);
+                    if (clip != null) {
+                        String cleaned = clip.toString().trim();
+                        if (cleaned.length() > 32) cleaned = cleaned.substring(0, 32);
+                        codeBuf.setLength(0);
+                        codeBuf.append(cleaned);
+                        syncCodeDisplay.run();
+                        feedback.setText("已从剪贴板粘贴");
+                        feedback.setTextColor(modalMuted);
+                        return;
+                    }
+                }
+            } catch (Exception ignored) {}
+            feedback.setText("剪贴板暂无可用文本");
+            feedback.setTextColor(modalMuted);
+        });
+        LinearLayout.LayoutParams pasteLp = new LinearLayout.LayoutParams(-2, -2);
+        pasteLp.rightMargin = dp(c, 8);
+        header.addView(pasteBtn, pasteLp);
+
+        TextView closeX = new TextView(c);
+        closeX.setText("×");
+        closeX.setTextSize(18f);
+        closeX.setTextColor(modalMuted);
+        closeX.setPadding(dp(c, 6), 0, dp(c, 2), 0);
+        closeX.setOnClickListener(v -> host.removeView(scrim));
+        header.addView(closeX, new LinearLayout.LayoutParams(-2, -2));
+
+        // Code display box
+        codeBox.setTextSize(14f);
+        codeBox.setTypeface(android.graphics.Typeface.MONOSPACE);
+        codeBox.setSingleLine(true);
+        codeBox.setEllipsize(android.text.TextUtils.TruncateAt.START);
+        codeBox.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        codeBox.setPadding(dp(c, 10), dp(c, 6), dp(c, 10), dp(c, 6));
+        GradientDrawable boxBg = new GradientDrawable();
+        boxBg.setColor(dyn ? 0x33000000 : KeyboardTheme.blend(theme.background, theme.text(), 0.04f));
+        boxBg.setCornerRadius(dp(c, 8));
+        boxBg.setStroke(dp(c, 1), dyn ? 0x44FFFFFF : KeyboardTheme.blend(theme.background, theme.accent, 0.35f));
+        codeBox.setBackground(boxBg);
+        LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(-1, dp(c, 34));
+        boxLp.topMargin = dp(c, 6);
+        card.addView(codeBox, boxLp);
+        syncCodeDisplay.run();
+
+        feedback.setText("输入专属兑换码即可解锁限定动态皮肤");
+        feedback.setTextSize(11f);
+        feedback.setSingleLine(true);
+        feedback.setTextColor(modalMuted);
+        feedback.setPadding(dp(c, 2), dp(c, 4), dp(c, 2), dp(c, 4));
+        card.addView(feedback, new LinearLayout.LayoutParams(-1, -2));
+
+        // Compact built-in QWERTY / 123 mini-keypad
+        LinearLayout keypadHolder = new LinearLayout(c);
+        keypadHolder.setOrientation(LinearLayout.VERTICAL);
+        card.addView(keypadHolder, new LinearLayout.LayoutParams(-1, -2));
+
+        final boolean[] numMode = {false};
+        final Runnable[] renderKeysRef = {null};
+        final Runnable doRedeem = () -> {
+            String raw = codeBuf.toString();
+            String resolved = SkinRedeemStore.resolveSkinId(raw);
+            if (resolved == null) {
+                feedback.setText("兑换码无效，请核对后重试");
+                feedback.setTextColor(0xFFFF6B7A);
+                return;
+            }
+            boolean already = DynamicSkinRenderer.isHiddenUnlocked(c, resolved);
+            DynamicSkinRenderer.redeemSkinCode(c, raw);
+            String label = SkinRedeemStore.labelFor(resolved);
+            if (onUnlocked != null) onUnlocked.onUnlocked(resolved);
+            feedback.setText(already
+                    ? ("✓ 已拥有「" + label + "」，已为你切换启用")
+                    : ("🎉 解锁成功！已启用隐藏皮肤「" + label + "」"));
+            feedback.setTextColor(0xFF4CD98B);
+            scrim.postDelayed(() -> {
+                if (scrim.getParent() == host) host.removeView(scrim);
+            }, 950L);
+        };
+
+        Runnable renderKeys = () -> {
+            keypadHolder.removeAllViews();
+            String[] rows = numMode[0]
+                    ? new String[]{"1234567890", "-_@#/.!?", ""}
+                    : new String[]{"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+            int keyH = dp(c, 32);
+            int keyMargin = dp(c, 2);
+
+            for (int r = 0; r < 3; r++) {
+                LinearLayout rowView = new LinearLayout(c);
+                rowView.setOrientation(LinearLayout.HORIZONTAL);
+                rowView.setGravity(android.view.Gravity.CENTER);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, keyH);
+                rlp.topMargin = dp(c, 3);
+                keypadHolder.addView(rowView, rlp);
+
+                if (r == 2) {
+                    // Mode switch button (123 / abc)
+                    TextView modeKey = makeMiniKey(c, numMode[0] ? "abc" : "123", 11.5f,
+                            modalAccent, keyFill, keyStroke);
+                    modeKey.setOnClickListener(v -> {
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+                        numMode[0] = !numMode[0];
+                        if (renderKeysRef[0] != null) renderKeysRef[0].run();
+                    });
+                    LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, -1, 1.45f);
+                    mlp.setMargins(keyMargin, 0, keyMargin, 0);
+                    rowView.addView(modeKey, mlp);
+                }
+
+                String chars = rows[r];
+                for (int i = 0; i < chars.length(); i++) {
+                    final char ch = chars.charAt(i);
+                    TextView k = makeMiniKey(c, String.valueOf(ch), 13.5f, modalText, keyFill, keyStroke);
+                    k.setOnClickListener(v -> {
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+                        if (codeBuf.length() < 32) {
+                            codeBuf.append(ch);
+                            syncCodeDisplay.run();
+                            feedback.setText("");
+                        }
+                    });
+                    LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(0, -1, 1f);
+                    klp.setMargins(keyMargin, 0, keyMargin, 0);
+                    rowView.addView(k, klp);
+                }
+
+                if (r == 2) {
+                    // Backspace button (tap deletes 1 char, long-press clears all)
+                    TextView delKey = makeMiniKey(c, "⌫", 14f, modalText, keyFill, keyStroke);
+                    delKey.setOnClickListener(v -> {
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+                        if (codeBuf.length() > 0) {
+                            codeBuf.deleteCharAt(codeBuf.length() - 1);
+                            syncCodeDisplay.run();
+                        }
+                    });
+                    delKey.setOnLongClickListener(v -> {
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                        codeBuf.setLength(0);
+                        syncCodeDisplay.run();
+                        return true;
+                    });
+                    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, -1, 1.45f);
+                    dlp.setMargins(keyMargin, 0, keyMargin, 0);
+                    rowView.addView(delKey, dlp);
+                }
+            }
+        };
+        renderKeysRef[0] = renderKeys;
+        renderKeys.run();
+
+        // Footer actions: Clear | Cancel | Confirm Redeem
+        LinearLayout actions = new LinearLayout(c);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, dp(c, 34));
+        alp.topMargin = dp(c, 6);
+        card.addView(actions, alp);
+
+        TextView clearBtn = makeMiniKey(c, "清空", 12.5f, modalMuted, keyFill, keyStroke);
+        clearBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            codeBuf.setLength(0);
+            syncCodeDisplay.run();
+            feedback.setText("已清空");
+            feedback.setTextColor(modalMuted);
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -1, 1f);
+        clp.setMargins(dp(c, 2), 0, dp(c, 2), 0);
+        actions.addView(clearBtn, clp);
+
+        TextView cancelBtn = makeMiniKey(c, "取消", 12.5f, modalMuted, keyFill, keyStroke);
+        cancelBtn.setOnClickListener(v -> host.removeView(scrim));
+        LinearLayout.LayoutParams xlp = new LinearLayout.LayoutParams(0, -1, 1f);
+        xlp.setMargins(dp(c, 2), 0, dp(c, 2), 0);
+        actions.addView(cancelBtn, xlp);
+
+        TextView confirmBtn = makeMiniKey(c, "确认兑换", 13f, Color.WHITE, theme.accent, theme.accent);
+        confirmBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+        confirmBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            doRedeem.run();
+        });
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(0, -1, 1.8f);
+        olp.setMargins(dp(c, 2), 0, dp(c, 2), 0);
+        actions.addView(confirmBtn, olp);
+
+        ScrollView cardScroll = new ScrollView(c);
+        cardScroll.setFillViewport(false);
+        cardScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        cardScroll.addView(card, new ScrollView.LayoutParams(-1, -2));
+
+        android.widget.FrameLayout.LayoutParams cardLp = new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.CENTER);
+        cardLp.setMargins(dp(c, 8), dp(c, 4), dp(c, 8), dp(c, 4));
+        scrim.addView(cardScroll, cardLp);
+        host.addView(scrim, new android.widget.FrameLayout.LayoutParams(-1, -1));
+    }
+
+    /**
+     * In-panel keystroke sound-pack redeem overlay (triggered by long-pressing "体验" in Settings
+     * before sound packs are unlocked). Reuses the compact built-in QWERTY/123 + Paste keypad.
+     */
+    private static void showSoundRedeemOverlay(Context c, android.widget.FrameLayout host,
+                                               KeyboardTheme theme) {
+        final String tag = "sound_redeem_overlay";
+        View existing = host.findViewWithTag(tag);
+        if (existing != null) host.removeView(existing);
+
+        android.widget.FrameLayout scrim = new android.widget.FrameLayout(c);
+        scrim.setTag(tag);
+        scrim.setBackgroundColor(0xB8000000);
+        scrim.setClickable(true);
+        scrim.setOnClickListener(v -> host.removeView(scrim));
+
+        LinearLayout card = new LinearLayout(c);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(c, 10), dp(c, 9), dp(c, 10), dp(c, 8));
+        card.setClickable(true);
+
+        boolean dyn = isDynamicSkin(c);
+        int modalSurf = dyn ? 0xF5141C2D : theme.surface();
+        int modalText = panelText(c, theme);
+        int modalMuted = panelMuted(c, theme);
+        int modalAccent = panelAccent(c, theme);
+        int keyFill = dyn ? 0x2BFFFFFF : KeyboardTheme.blend(theme.surface(), theme.text(), 0.08f);
+        int keyStroke = dyn ? 0x33FFFFFF : KeyboardTheme.blend(theme.surface(), theme.text(), 0.14f);
+
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(modalSurf);
+        cardBg.setCornerRadius(dp(c, 13));
+        cardBg.setStroke(dp(c, 1), dyn ? 0x44FFFFFF : KeyboardTheme.blend(theme.background, theme.accent, 0.35f));
+        card.setBackground(cardBg);
+
+        LinearLayout header = new LinearLayout(c);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        card.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView titleView = new TextView(c);
+        titleView.setText("🔊 键盘敲击音兑换");
+        titleView.setTextSize(14f);
+        titleView.setTypeface(null, android.graphics.Typeface.BOLD);
+        titleView.setTextColor(modalText);
+        header.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        final StringBuilder codeBuf = new StringBuilder();
+        final TextView codeBox = new TextView(c);
+        final TextView feedback = new TextView(c);
+
+        Runnable syncCodeDisplay = () -> {
+            if (codeBuf.length() == 0) {
+                codeBox.setText("请输入音效兑换码（支持粘贴）");
+                codeBox.setTextColor(modalMuted);
+            } else {
+                codeBox.setText(codeBuf.toString() + "▏");
+                codeBox.setTextColor(modalText);
+            }
+        };
+
+        TextView pasteBtn = new TextView(c);
+        pasteBtn.setText("粘贴");
+        pasteBtn.setTextSize(11.5f);
+        pasteBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+        pasteBtn.setTextColor(modalAccent);
+        pasteBtn.setPadding(dp(c, 9), dp(c, 3), dp(c, 9), dp(c, 3));
+        GradientDrawable pasteBg = new GradientDrawable();
+        pasteBg.setColor(dyn ? 0x22FFFFFF : KeyboardTheme.blend(theme.surface(), theme.accent, 0.14f));
+        pasteBg.setCornerRadius(dp(c, 7));
+        pasteBtn.setBackground(pasteBg);
+        pasteBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            try {
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null
+                        && cm.getPrimaryClip().getItemCount() > 0) {
+                    CharSequence clip = cm.getPrimaryClip().getItemAt(0).coerceToText(c);
+                    if (clip != null) {
+                        String cleaned = clip.toString().trim();
+                        if (cleaned.length() > 32) cleaned = cleaned.substring(0, 32);
+                        codeBuf.setLength(0);
+                        codeBuf.append(cleaned);
+                        syncCodeDisplay.run();
+                        feedback.setText("已从剪贴板粘贴");
+                        feedback.setTextColor(modalMuted);
+                        return;
+                    }
+                }
+            } catch (Exception ignored) {}
+            feedback.setText("剪贴板暂无可用文本");
+            feedback.setTextColor(modalMuted);
+        });
+        LinearLayout.LayoutParams pasteLp = new LinearLayout.LayoutParams(-2, -2);
+        pasteLp.rightMargin = dp(c, 8);
+        header.addView(pasteBtn, pasteLp);
+
+        TextView closeX = new TextView(c);
+        closeX.setText("×");
+        closeX.setTextSize(18f);
+        closeX.setTextColor(modalMuted);
+        closeX.setPadding(dp(c, 6), 0, dp(c, 2), 0);
+        closeX.setOnClickListener(v -> host.removeView(scrim));
+        header.addView(closeX, new LinearLayout.LayoutParams(-2, -2));
+
+        codeBox.setTextSize(14f);
+        codeBox.setTypeface(android.graphics.Typeface.MONOSPACE);
+        codeBox.setSingleLine(true);
+        codeBox.setEllipsize(android.text.TextUtils.TruncateAt.START);
+        codeBox.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        codeBox.setPadding(dp(c, 10), dp(c, 6), dp(c, 10), dp(c, 6));
+        GradientDrawable boxBg = new GradientDrawable();
+        boxBg.setColor(dyn ? 0x33000000 : KeyboardTheme.blend(theme.background, theme.text(), 0.04f));
+        boxBg.setCornerRadius(dp(c, 8));
+        boxBg.setStroke(dp(c, 1), dyn ? 0x44FFFFFF : KeyboardTheme.blend(theme.background, theme.accent, 0.35f));
+        codeBox.setBackground(boxBg);
+        LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(-1, dp(c, 34));
+        boxLp.topMargin = dp(c, 6);
+        card.addView(codeBox, boxLp);
+        syncCodeDisplay.run();
+
+        feedback.setText("解锁气泡音与清脆音");
+        feedback.setTextSize(11f);
+        feedback.setSingleLine(true);
+        feedback.setTextColor(modalMuted);
+        feedback.setPadding(dp(c, 2), dp(c, 4), dp(c, 2), dp(c, 4));
+        card.addView(feedback, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout keypadHolder = new LinearLayout(c);
+        keypadHolder.setOrientation(LinearLayout.VERTICAL);
+        card.addView(keypadHolder, new LinearLayout.LayoutParams(-1, -2));
+
+        final boolean[] numMode = {false};
+        final Runnable[] renderKeysRef = {null};
+        final Runnable doRedeem = () -> {
+            if (!KeySoundEngine.redeemCode(c, codeBuf.toString())) {
+                feedback.setText("兑换码无效，请核对后重试");
+                feedback.setTextColor(0xFFFF6B7A);
+                return;
+            }
+            host.removeView(scrim);
+            showSoundPickerOverlay(c, host, theme);
+        };
+
+        Runnable renderKeys = () -> {
+            keypadHolder.removeAllViews();
+            String[] rows = numMode[0]
+                    ? new String[]{"1234567890", "-_@#/.!?", ""}
+                    : new String[]{"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+            int keyH = dp(c, 32);
+            int keyMargin = dp(c, 2);
+            for (int r = 0; r < 3; r++) {
+                LinearLayout rowView = new LinearLayout(c);
+                rowView.setOrientation(LinearLayout.HORIZONTAL);
+                rowView.setGravity(android.view.Gravity.CENTER);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, keyH);
+                rlp.topMargin = dp(c, 3);
+                keypadHolder.addView(rowView, rlp);
+
+                if (r == 2) {
+                    TextView modeKey = makeMiniKey(c, numMode[0] ? "abc" : "123", 11.5f,
+                            modalAccent, keyFill, keyStroke);
+                    modeKey.setOnClickListener(v -> {
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+                        numMode[0] = !numMode[0];
+                        if (renderKeysRef[0] != null) renderKeysRef[0].run();
+                    });
+                    LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, -1, 1.45f);
+                    mlp.setMargins(keyMargin, 0, keyMargin, 0);
+                    rowView.addView(modeKey, mlp);
+                }
+                String chars = rows[r];
+                for (int i = 0; i < chars.length(); i++) {
+                    final char ch = chars.charAt(i);
+                    TextView k = makeMiniKey(c, String.valueOf(ch), 13.5f, modalText, keyFill, keyStroke);
+                    k.setOnClickListener(v -> {
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+                        if (codeBuf.length() < 32) {
+                            codeBuf.append(ch);
+                            syncCodeDisplay.run();
+                            feedback.setText("");
+                        }
+                    });
+                    LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(0, -1, 1f);
+                    klp.setMargins(keyMargin, 0, keyMargin, 0);
+                    rowView.addView(k, klp);
+                }
+                if (r == 2) {
+                    TextView delKey = makeMiniKey(c, "⌫", 14f, modalText, keyFill, keyStroke);
+                    delKey.setOnClickListener(v -> {
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+                        if (codeBuf.length() > 0) {
+                            codeBuf.deleteCharAt(codeBuf.length() - 1);
+                            syncCodeDisplay.run();
+                        }
+                    });
+                    delKey.setOnLongClickListener(v -> {
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                        codeBuf.setLength(0);
+                        syncCodeDisplay.run();
+                        return true;
+                    });
+                    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, -1, 1.45f);
+                    dlp.setMargins(keyMargin, 0, keyMargin, 0);
+                    rowView.addView(delKey, dlp);
+                }
+            }
+        };
+        renderKeysRef[0] = renderKeys;
+        renderKeys.run();
+
+        LinearLayout actions = new LinearLayout(c);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, dp(c, 34));
+        alp.topMargin = dp(c, 6);
+        card.addView(actions, alp);
+
+        TextView clearBtn = makeMiniKey(c, "清空", 12.5f, modalMuted, keyFill, keyStroke);
+        clearBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            codeBuf.setLength(0);
+            syncCodeDisplay.run();
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -1, 1f);
+        clp.setMargins(dp(c, 2), 0, dp(c, 2), 0);
+        actions.addView(clearBtn, clp);
+
+        TextView cancelBtn = makeMiniKey(c, "取消", 12.5f, modalMuted, keyFill, keyStroke);
+        cancelBtn.setOnClickListener(v -> host.removeView(scrim));
+        LinearLayout.LayoutParams xlp = new LinearLayout.LayoutParams(0, -1, 1f);
+        xlp.setMargins(dp(c, 2), 0, dp(c, 2), 0);
+        actions.addView(cancelBtn, xlp);
+
+        TextView confirmBtn = makeMiniKey(c, "确认兑换", 13f, Color.WHITE, theme.accent, theme.accent);
+        confirmBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+        confirmBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            doRedeem.run();
+        });
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(0, -1, 1.8f);
+        olp.setMargins(dp(c, 2), 0, dp(c, 2), 0);
+        actions.addView(confirmBtn, olp);
+
+        ScrollView cardScroll = new ScrollView(c);
+        cardScroll.setFillViewport(false);
+        cardScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        cardScroll.addView(card, new ScrollView.LayoutParams(-1, -2));
+
+        android.widget.FrameLayout.LayoutParams cardLp = new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.CENTER);
+        cardLp.setMargins(dp(c, 8), dp(c, 4), dp(c, 8), dp(c, 4));
+        scrim.addView(cardScroll, cardLp);
+        host.addView(scrim, new android.widget.FrameLayout.LayoutParams(-1, -1));
+    }
+
+    /**
+     * In-panel keystroke sound-pack picker overlay (opened directly after redeeming "music",
+     * or anytime the user long-presses "体验" in Settings). Supports selecting any unlocked
+     * sound pack with instant live audition as well as turning keystroke sounds OFF.
+     */
+    private static void showSoundPickerOverlay(Context c, android.widget.FrameLayout host,
+                                               KeyboardTheme theme) {
+        final String tag = "sound_picker_overlay";
+        View existing = host.findViewWithTag(tag);
+        if (existing != null) host.removeView(existing);
+
+        android.widget.FrameLayout scrim = new android.widget.FrameLayout(c);
+        scrim.setTag(tag);
+        scrim.setBackgroundColor(0xB0000000);
+        scrim.setClickable(true);
+        scrim.setOnClickListener(v -> host.removeView(scrim));
+
+        LinearLayout card = new LinearLayout(c);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 12));
+        card.setClickable(true);
+
+        boolean dyn = isDynamicSkin(c);
+        int modalSurf = dyn ? 0xF5141C2D : theme.surface();
+        int modalText = panelText(c, theme);
+        int modalMuted = panelMuted(c, theme);
+        int modalAccent = panelAccent(c, theme);
+        int btnFill = dyn ? 0x24FFFFFF : KeyboardTheme.blend(theme.surface(), theme.text(), 0.06f);
+        int btnStroke = dyn ? 0x33FFFFFF : KeyboardTheme.blend(theme.surface(), theme.text(), 0.14f);
+
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(modalSurf);
+        cardBg.setCornerRadius(dp(c, 14));
+        cardBg.setStroke(dp(c, 1), dyn ? 0x44FFFFFF : KeyboardTheme.blend(theme.background, theme.accent, 0.35f));
+        card.setBackground(cardBg);
+
+        LinearLayout header = new LinearLayout(c);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        card.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView titleView = new TextView(c);
+        titleView.setText("🔊 键盘敲击音");
+        titleView.setTextSize(15f);
+        titleView.setTypeface(null, android.graphics.Typeface.BOLD);
+        titleView.setTextColor(modalText);
+        header.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView closeX = new TextView(c);
+        closeX.setText("×");
+        closeX.setTextSize(18f);
+        closeX.setTextColor(modalMuted);
+        closeX.setPadding(dp(c, 8), 0, dp(c, 2), 0);
+        closeX.setOnClickListener(v -> host.removeView(scrim));
+        header.addView(closeX, new LinearLayout.LayoutParams(-2, -2));
+
+        TextView sub = new TextView(c);
+        sub.setText("点选即时试听并生效；长按「体验」可随时切换或关闭");
+        sub.setTextSize(11.5f);
+        sub.setTextColor(modalMuted);
+        sub.setPadding(0, dp(c, 4), 0, dp(c, 8));
+        card.addView(sub, new LinearLayout.LayoutParams(-1, -2));
+
+        final TextView[] optionViews = new TextView[KeySoundStore.SOUND_IDS.length];
+        final Runnable refreshOptions = () -> {
+            String cur = KeySoundEngine.currentPack(c);
+            for (int i = 0; i < KeySoundStore.SOUND_IDS.length; i++) {
+                boolean on = KeySoundStore.SOUND_IDS[i].equals(cur);
+                optionViews[i].setText((on ? "✓  " : "") + KeySoundStore.SOUND_LABELS[i]);
+                optionViews[i].setTextColor(on ? modalAccent : modalText);
+                optionViews[i].setTypeface(null, on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(on
+                        ? (dyn ? ((0x2E << 24) | (modalAccent & 0x00FFFFFF)) : KeyboardTheme.blend(theme.surface(), theme.accent, 0.16f))
+                        : btnFill);
+                bg.setCornerRadius(dp(c, 9));
+                bg.setStroke(dp(c, 1), on ? modalAccent : btnStroke);
+                optionViews[i].setBackground(bg);
+            }
+        };
+
+        int cols = KeySoundStore.SOUND_IDS.length == 3 ? 3 : 2;
+        for (int i = 0; i < KeySoundStore.SOUND_IDS.length; i += cols) {
+            LinearLayout gridRow = new LinearLayout(c);
+            gridRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, dp(c, 44));
+            rlp.topMargin = dp(c, 4);
+            card.addView(gridRow, rlp);
+            for (int j = 0; j < cols && i + j < KeySoundStore.SOUND_IDS.length; j++) {
+                final int idx = i + j;
+                final String packId = KeySoundStore.SOUND_IDS[idx];
+                TextView opt = makeMiniKey(c, KeySoundStore.SOUND_LABELS[idx], 12.5f, modalText, btnFill, btnStroke);
+                opt.setOnClickListener(v -> {
+                    v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+                    KeySoundEngine.savePack(c, packId);
+                    KeySoundEngine.previewPack(c, packId);
+                    refreshOptions.run();
+                });
+                optionViews[idx] = opt;
+                LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(0, -1, 1f);
+                olp.setMargins(dp(c, 3), 0, dp(c, 3), 0);
+                gridRow.addView(opt, olp);
+            }
+        }
+        refreshOptions.run();
+
+        TextView doneBtn = makeMiniKey(c, "完成", 13f, Color.WHITE, theme.accent, theme.accent);
+        doneBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+        doneBtn.setOnClickListener(v -> host.removeView(scrim));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, dp(c, 38));
+        dlp.topMargin = dp(c, 10);
+        card.addView(doneBtn, dlp);
+
+        ScrollView cardScroll = new ScrollView(c);
+        cardScroll.setFillViewport(false);
+        cardScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        cardScroll.addView(card, new ScrollView.LayoutParams(-1, -2));
+
+        android.widget.FrameLayout.LayoutParams cardLp = new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.CENTER);
+        cardLp.setMargins(dp(c, 16), dp(c, 8), dp(c, 16), dp(c, 8));
+        scrim.addView(cardScroll, cardLp);
+        host.addView(scrim, new android.widget.FrameLayout.LayoutParams(-1, -1));
+    }
+
+    /**
+     * Redesigned "键盘" tab panel:
+     *  1. Horizontal 3-card layout selector (left -> right: 26键拼音 | 九键拼音 | 英文)
+     *     using equal weight=1 columns so it adapts cleanly across all screen widths.
+     *  2. Interactive One-Handed Mode card below: default OFF, bouncy toggle switch
+     *     (preferring Right-Hand mode when turned on), animated mini-phone preview
+     *     (tap to flip hands), and tactile Left/Right hand selector pills.
+     */
+    static View keyboardPicker(Context c, KeyboardTheme theme,
+                               boolean chinese, boolean nineKey, int initialOneHandedMode,
+                               Runnable pickQwertyZh, Runnable pickNineZh, Runnable pickEnglish,
+                               java.util.function.IntConsumer onOneHandedChanged,
+                               Runnable back) {
+        LinearLayout body = column(c);
+        body.setPadding(dp(c, 2), dp(c, 4), dp(c, 2), dp(c, 6));
+
+        boolean dark = theme.night || isDynamicSkin(c);
+        int fg = panelText(c, theme);
+        int muted = panelMuted(c, theme);
+        int accent = panelAccent(c, theme);
+        int surface = panelSurface(c, theme);
+        int border = panelBorder(c, theme);
+
+        // 1. Horizontal 3-card keyboard layout row: 26键拼音 | 九键拼音 | 英文
+        LinearLayout layoutRow = row(c, body);
+        layoutRow.setPadding(0, dp(c, 2), 0, dp(c, 4));
+        String[] titles = {"26键拼音", "九键拼音", "英文"};
+        String[] subs = {"全拼 · 简拼", "单指高效", "自动大写"};
+        boolean[] selected = {chinese && !nineKey, chinese && nineKey, !chinese};
+        Runnable[] actions = {pickQwertyZh, pickNineZh, pickEnglish};
+        for (int i = 0; i < 3; i++) {
+            final int kind = i;
+            final boolean isSel = selected[i];
+            LinearLayout card = new LinearLayout(c);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(android.view.Gravity.CENTER);
+            card.setPadding(dp(c, 6), dp(c, 10), dp(c, 6), dp(c, 10));
+            GradientDrawable cbg = new GradientDrawable();
+            cbg.setCornerRadius(dp(c, 12));
+            cbg.setColor(isSel ? ((0x24 << 24) | (accent & 0x00FFFFFF)) : surface);
+            cbg.setStroke(dp(c, isSel ? 2 : 1), isSel ? accent : border);
+            card.setBackground(cbg);
+            card.setClickable(true);
+            card.setFocusable(true);
+            card.setOnClickListener(v -> actions[kind].run());
+
+            View glyph = new LayoutGlyphView(c, kind, isSel ? accent : fg, isSel ? accent : muted);
+            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(c, 36), dp(c, 24));
+            glp.bottomMargin = dp(c, 6);
+            card.addView(glyph, glp);
+
+            TextView titleTv = new TextView(c);
+            titleTv.setText(titles[i]);
+            titleTv.setTextSize(13.5f);
+            titleTv.setSingleLine(true);
+            titleTv.setTypeface(null, android.graphics.Typeface.BOLD);
+            titleTv.setTextColor(isSel ? accent : fg);
+            titleTv.setGravity(android.view.Gravity.CENTER);
+            card.addView(titleTv);
+
+            TextView subTv = new TextView(c);
+            subTv.setText(subs[i]);
+            subTv.setTextSize(10.5f);
+            subTv.setSingleLine(true);
+            subTv.setTextColor(isSel ? ((0xCC << 24) | (accent & 0x00FFFFFF)) : muted);
+            subTv.setGravity(android.view.Gravity.CENTER);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+            slp.topMargin = dp(c, 2);
+            card.addView(subTv, slp);
+
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -2, 1f);
+            clp.setMargins(dp(c, 4), dp(c, 2), dp(c, 4), dp(c, 2));
+            layoutRow.addView(card, clp);
+        }
+
+        // 2. Interactive One-Handed Mode card below
+        LinearLayout ohCard = new LinearLayout(c);
+        ohCard.setOrientation(LinearLayout.VERTICAL);
+        ohCard.setPadding(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 10));
+        GradientDrawable ohBg = new GradientDrawable();
+        ohBg.setCornerRadius(dp(c, 12));
+        ohBg.setColor(surface);
+        ohBg.setStroke(dp(c, 1), border);
+        ohCard.setBackground(ohBg);
+        LinearLayout.LayoutParams ohLp = new LinearLayout.LayoutParams(-1, -2);
+        ohLp.setMargins(dp(c, 4), dp(c, 6), dp(c, 4), dp(c, 2));
+        body.addView(ohCard, ohLp);
+
+        final int[] curMode = {OneHandedLayout.sanitizeMode(initialOneHandedMode)};
+        final AnimatedSwitchView[] switchRef = {null};
+        final OneHandedStageView[] stageRef = {null};
+        final TextView[] statusRef = {null};
+        final TextView[] leftBtnRef = {null};
+        final TextView[] rightBtnRef = {null};
+
+        Runnable syncUi = () -> {
+            int m = curMode[0];
+            boolean on = m != OneHandedLayout.MODE_OFF;
+            if (switchRef[0] != null) switchRef[0].setChecked(on, true);
+            if (stageRef[0] != null) stageRef[0].setMode(m, true);
+            if (statusRef[0] != null) {
+                statusRef[0].setText(m == OneHandedLayout.MODE_RIGHT ? "右手单手 · 点击下方或侧栏换手"
+                        : m == OneHandedLayout.MODE_LEFT ? "左手单手 · 点击下方或侧栏换手"
+                        : "关闭 · 开启后默认右手单手");
+                statusRef[0].setTextColor(on ? accent : muted);
+            }
+            for (int h = 0; h < 2; h++) {
+                TextView btn = h == 0 ? leftBtnRef[0] : rightBtnRef[0];
+                if (btn == null) continue;
+                boolean active = (h == 0 && m == OneHandedLayout.MODE_LEFT)
+                        || (h == 1 && m == OneHandedLayout.MODE_RIGHT);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setCornerRadius(dp(c, 9));
+                bg.setColor(active ? ((0x28 << 24) | (accent & 0x00FFFFFF))
+                        : (dark ? 0x660E1524 : KeyboardTheme.blend(theme.background, fg, 0.05f)));
+                bg.setStroke(dp(c, active ? 1 : 1), active ? accent : border);
+                btn.setBackground(bg);
+                btn.setTextColor(active ? accent : (on ? fg : muted));
+                btn.setTypeface(null, active ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+            }
+        };
+
+        java.util.function.IntConsumer applyMode = next -> {
+            int clean = OneHandedLayout.sanitizeMode(next);
+            curMode[0] = clean;
+            syncUi.run();
+            if (onOneHandedChanged != null) onOneHandedChanged.accept(clean);
+        };
+
+        // Header row: title + status + AnimatedSwitchView
+        LinearLayout ohHeader = new LinearLayout(c);
+        ohHeader.setOrientation(LinearLayout.HORIZONTAL);
+        ohHeader.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        ohCard.addView(ohHeader, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout titleCol = new LinearLayout(c);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        TextView ohTitle = new TextView(c);
+        ohTitle.setText("单手模式");
+        ohTitle.setTextSize(14f);
+        ohTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        ohTitle.setTextColor(fg);
+        titleCol.addView(ohTitle);
+
+        TextView ohStatus = new TextView(c);
+        ohStatus.setTextSize(11f);
+        ohStatus.setSingleLine(true);
+        ohStatus.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(-2, -2);
+        stLp.topMargin = dp(c, 1);
+        titleCol.addView(ohStatus, stLp);
+        statusRef[0] = ohStatus;
+        ohHeader.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        AnimatedSwitchView ohSwitch = new AnimatedSwitchView(c, theme,
+                curMode[0] != OneHandedLayout.MODE_OFF,
+                checked -> applyMode.accept(checked ? OneHandedLayout.MODE_RIGHT : OneHandedLayout.MODE_OFF));
+        switchRef[0] = ohSwitch;
+        ohHeader.addView(ohSwitch, new LinearLayout.LayoutParams(dp(c, 44), dp(c, 26)));
+
+        // Interactive stage row: clickable mini-phone preview + Left / Right hand selector pills
+        LinearLayout stageRow = new LinearLayout(c);
+        stageRow.setOrientation(LinearLayout.HORIZONTAL);
+        stageRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(-1, -2);
+        srLp.topMargin = dp(c, 10);
+        ohCard.addView(stageRow, srLp);
+
+        OneHandedStageView stage = new OneHandedStageView(c, theme, curMode[0],
+                () -> applyMode.accept(OneHandedLayout.toggleHand(curMode[0])));
+        stageRef[0] = stage;
+        LinearLayout.LayoutParams stgLp = new LinearLayout.LayoutParams(dp(c, 56), dp(c, 58));
+        stgLp.rightMargin = dp(c, 12);
+        stageRow.addView(stage, stgLp);
+
+        LinearLayout rightCol = new LinearLayout(c);
+        rightCol.setOrientation(LinearLayout.VERTICAL);
+        stageRow.addView(rightCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        LinearLayout handRow = new LinearLayout(c);
+        handRow.setOrientation(LinearLayout.HORIZONTAL);
+        rightCol.addView(handRow, new LinearLayout.LayoutParams(-1, dp(c, 36)));
+
+        TextView leftBtn = makeMiniKey(c, "← 左手单手", 12.5f, muted, surface, border);
+        leftBtn.setOnClickListener(v -> applyMode.accept(OneHandedLayout.MODE_LEFT));
+        LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(0, -1, 1f);
+        lbLp.rightMargin = dp(c, 6);
+        handRow.addView(leftBtn, lbLp);
+        leftBtnRef[0] = leftBtn;
+
+        TextView rightBtn = makeMiniKey(c, "右手单手 →", 12.5f, muted, surface, border);
+        rightBtn.setOnClickListener(v -> applyMode.accept(OneHandedLayout.MODE_RIGHT));
+        handRow.addView(rightBtn, new LinearLayout.LayoutParams(0, -1, 1f));
+        rightBtnRef[0] = rightBtn;
+
+        TextView tipTv = new TextView(c);
+        tipTv.setText("点侧栏「右单/左单」换手 ·「全」恢复全宽");
+        tipTv.setTextSize(10.5f);
+        tipTv.setMaxLines(2);
+        tipTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tipTv.setTextColor(muted);
+        LinearLayout.LayoutParams tipLp = new LinearLayout.LayoutParams(-1, -2);
+        tipLp.topMargin = dp(c, 6);
+        rightCol.addView(tipTv, tipLp);
+
+        syncUi.run();
+        return wrap(c, "选择键盘", body, back);
+    }
+
+    /** Crisp miniature keyboard icon for the horizontal layout cards (0=26键, 1=九键, 2=英文). */
+    private static final class LayoutGlyphView extends View {
+        private final int kind;
+        private final int primary;
+        private final int secondary;
+        private final float d;
+        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF r = new android.graphics.RectF();
+
+        LayoutGlyphView(Context c, int kind, int primary, int secondary) {
+            super(c);
+            this.kind = kind;
+            this.primary = primary;
+            this.secondary = secondary;
+            this.d = c.getResources().getDisplayMetrics().density;
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            if (kind == 0) {
+                // 26-key: 3 miniature staggered keycap rows
+                int[] cols = {6, 5, 4};
+                float gap = 1.8f * d;
+                float rh = (h - gap * 2f) / 3f;
+                p.setStyle(android.graphics.Paint.Style.FILL);
+                for (int row = 0; row < 3; row++) {
+                    int n = cols[row];
+                    float cw = (w - gap * 5f) / 6f;
+                    float rowW = n * cw + (n - 1) * gap;
+                    float sx = (w - rowW) * 0.5f;
+                    float y = row * (rh + gap);
+                    p.setColor(row == 2 ? primary : secondary);
+                    for (int col = 0; col < n; col++) {
+                        r.set(sx + col * (cw + gap), y, sx + col * (cw + gap) + cw, y + rh);
+                        canvas.drawRoundRect(r, 1.5f * d, 1.5f * d, p);
+                    }
+                }
+            } else if (kind == 1) {
+                // 9-key: crisp 3x3 phone-pad grid
+                float gap = 2.2f * d;
+                float cw = (w - 4f * d - gap * 2f) / 3f;
+                float ch = (h - gap * 2f) / 3f;
+                float sx = 2f * d;
+                p.setStyle(android.graphics.Paint.Style.FILL);
+                for (int row = 0; row < 3; row++) {
+                    for (int col = 0; col < 3; col++) {
+                        p.setColor((row == 1 && col == 1) ? primary : secondary);
+                        r.set(sx + col * (cw + gap), row * (ch + gap),
+                                sx + col * (cw + gap) + cw, row * (ch + gap) + ch);
+                        canvas.drawRoundRect(r, 1.8f * d, 1.8f * d, p);
+                    }
+                }
+            } else {
+                // English: crisp outlined keycap with bold "ABC"
+                p.setStyle(android.graphics.Paint.Style.STROKE);
+                p.setStrokeWidth(1.4f * d);
+                p.setColor(primary);
+                r.set(2f * d, 1.5f * d, w - 2f * d, h - 1.5f * d);
+                canvas.drawRoundRect(r, 5f * d, 5f * d, p);
+                p.setStyle(android.graphics.Paint.Style.FILL);
+                p.setTextAlign(android.graphics.Paint.Align.CENTER);
+                p.setFakeBoldText(true);
+                p.setTextSize(10.5f * d);
+                p.setColor(primary);
+                canvas.drawText("ABC", w * 0.5f, h * 0.5f - (p.descent() + p.ascent()) * 0.5f, p);
+            }
+        }
+    }
+
+    private static TextView makeMiniKey(Context c, String label, float textSizeSp,
+                                        int textColor, int fillColor, int strokeColor) {
+        TextView tv = new TextView(c);
+        tv.setText(label);
+        tv.setTextSize(textSizeSp);
+        tv.setTextColor(textColor);
+        tv.setGravity(android.view.Gravity.CENTER);
+        tv.setSingleLine(true);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(fillColor);
+        bg.setCornerRadius(dp(c, 6));
+        bg.setStroke(dp(c, 1), strokeColor);
+        tv.setBackground(bg);
+        tv.setClickable(true);
+        return tv;
     }
 
     private static void spaceSettings(View view) {

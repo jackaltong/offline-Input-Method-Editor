@@ -1510,7 +1510,7 @@ public final class SetupActivity extends Activity {
         shell.addView(titleView);
 
         TextView metaView = new TextView(this);
-        metaView.setText("MiniIME 1.46.2 商用净室版 · Copyright © 2026 tonghuatuo, jiayuan");
+        metaView.setText("MiniIME 1.58.2 商用净室版 · Copyright © 2026 tonghuatuo, jiayuan");
         metaView.setTextColor(muted);
         metaView.setTextSize(11.5f);
         LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
@@ -1561,6 +1561,9 @@ public final class SetupActivity extends Activity {
                 "双字搭配 bigram.bgq", "ODC-By 1.0 + CC BY 4.0",
                 "零 ShareAlike 现代语料从头统计（500,000 条搭配），基于 FineWeb-2 cmn_Hani 与 OPUS-OpenSubtitles，无传染性条款。");
         addAssetItem(card2, fg, muted, accent, bg, darkVisualMode,
+                "轻量字符三元模型 charlm.bin", "ODC-By 1.0 + CC BY 4.0",
+                "基于 OPUS-OpenSubtitles 口语字幕与 FineWeb-2 现代中文统计的 CSR 量化字符三元组（仅用于 4 字及以上长句离线流畅度重排），无传染性条款。");
+        addAssetItem(card2, fg, muted, accent, bg, darkVisualMode,
                 "本地 4M 重排模型", "Apache-2.0 / Skywork",
                 "权重按 Apache-2.0 授权；由 SkyPile-150B 精选分片（Skywork Community License）及项目原创合成短句训练，不含仅限科研语料。");
         addAssetItem(card2, fg, muted, accent, bg, darkVisualMode,
@@ -1574,7 +1577,7 @@ public final class SetupActivity extends Activity {
         addBulletRow(card3, fg, muted, "FineWeb-2 (cmn_Hani)", "HuggingFaceFW · ODC-By 1.0");
         addBulletRow(card3, fg, muted, "OPUS-OpenSubtitles", "影视对话口语语料 · CC BY 4.0");
         addBulletRow(card3, fg, muted, "SkyPile-150B", "Skywork Community License");
-        addBulletRow(card3, fg, muted, "CC-CEDICT / wordfreq", "含 SUBTLEX-CH 等署名 · CC BY-SA 4.0");
+        addBulletRow(card3, fg, muted, "CC-CEDICT / wordfreq / 中文维基百科 / Wikidata", "CC BY-SA 4.0 / CC0 1.0（仅用于 dict.bin 词条）");
         addBulletRow(card3, fg, muted, "THUOCL / phrase-pinyin-data / pinyin-data / jieba", "MIT License");
         addBulletRow(card3, fg, muted, "Administrative-divisions-of-China / SCOWL en_US", "WTFPL v2 / MIT-like");
 

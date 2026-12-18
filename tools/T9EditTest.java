@@ -132,6 +132,89 @@ public final class T9EditTest {
             List<String> beiJ = e.candidates("2345", 12, Dict.MODE_T9, Arrays.asList("bei", "j"));
             check(!beiJ.isEmpty() && "北京".equals(beiJ.get(0)),
                     "2345 with [bei, j] must rank 北京 #1: " + beiJ);
+
+            // Systemic 9-key T9 jianpin (initials-only) decoding — unlocked & sidebar-locked:
+            List<String> j55 = e.candidatesT9("55", 32);
+            check(j55.contains("流量") && j55.contains("看看") && j55.contains("力量") && j55.contains("经济"),
+                    "T9 55 (ll/kk/jj) must surface 流量/看看/力量/经济: " + j55);
+            List<String> j55L = e.candidates("55", 32, Dict.MODE_T9, Arrays.asList("l"));
+            check(j55L.contains("了解") && j55L.contains("流量") && !j55L.contains("看看"),
+                    "T9 55 with [l] must filter to l-leading words (了解/流量): " + j55L);
+            List<String> j55LL = e.candidates("55", 32, Dict.MODE_T9, Arrays.asList("l", "l"));
+            check(j55LL.contains("来了") && j55LL.contains("流量") && !j55LL.contains("了解"),
+                    "T9 55 with [l, l] must filter strictly to ll words (来了/流量): " + j55LL);
+
+            // Broad T9 2..4 digit jianpin coverage (all impossible full-pinyin digit pairs!)
+            check(e.candidatesT9("76", 20).contains("什么"), "T9 76 (sm) -> 什么: " + e.candidatesT9("76", 10));
+            check(e.candidatesT9("44", 20).contains("哈哈") || e.candidatesT9("44", 20).contains("好好"),
+                    "T9 44 (hh/gg) -> 哈哈/好好: " + e.candidatesT9("44", 10));
+            check(e.candidatesT9("66", 20).contains("那么") || e.candidatesT9("66", 20).contains("你们"),
+                    "T9 66 (nm/mm) -> 那么/你们: " + e.candidatesT9("66", 10));
+            check(e.candidatesT9("99", 20).contains("现在") || e.candidatesT9("99", 20).contains("学习") || e.candidatesT9("99", 20).contains("一样"),
+                    "T9 99 (xz/xx/yy) -> 现在/学习/一样: " + e.candidatesT9("99", 10));
+            check(e.candidatesT9("25", 20).contains("北京") || e.candidatesT9("25", 20).contains("比较"),
+                    "T9 25 (bj/cj) -> 北京/比较: " + e.candidatesT9("25", 10));
+            check(e.candidatesT9("88", 20).contains("天天") || e.candidatesT9("88", 20).contains("太太"),
+                    "T9 88 (tt) -> 天天/太太: " + e.candidatesT9("88", 10));
+            check(e.candidatesT9("444", 20).contains("哈哈哈"), "T9 444 (hhh) -> 哈哈哈: " + e.candidatesT9("444", 10));
+            check(e.candidatesT9("2539", 20).contains("北京大学"), "T9 2539 (bjdx) -> 北京大学: " + e.candidatesT9("2539", 10));
+            check(e.candidatesT9("7697", 20).contains("什么意思"), "T9 7697 (smys) -> 什么意思: " + e.candidatesT9("7697", 10));
+            // Verify EVERY 2-digit T9 pair 22..99 produces non-empty Chinese candidates (zero dead pairs!)
+            for (char a = '2'; a <= '9'; a++) {
+                for (char b = '2'; b <= '9'; b++) {
+                    String pair = "" + a + b;
+                    List<String> res = e.candidatesT9(pair, 8);
+                    check(!res.isEmpty(), "T9 2-digit pair " + pair + " must never return empty candidates");
+                }
+            }
+
+            // Generalized character-aligned syllable splitting under T9 locks, manual breaks, and jianpin
+            // (regression for greedy split dang'ao killing 蛋糕, yang'e killing 严格, hen'an killing 河南, etc.)
+            String[][] ambigCases = {
+                {"dangao", "蛋糕", "dan", "gao", "3", "dg"},
+                {"yange", "严格", "yan", "ge", "3", "yg"},
+                {"fange", "反戈", "fan", "ge", "3", "fg"},
+                {"jiangou", "建构", "jian", "gou", "4", "jg"},
+                {"zhuangao", "撰稿", "zhuan", "gao", "5", "zg"},
+                {"shengao", "审稿", "shen", "gao", "4", "sg"},
+                {"wange", "挽歌", "wan", "ge", "3", "wg"},
+                {"tange", "探戈", "tan", "ge", "3", "tg"},
+                {"henan", "河南", "he", "nan", "2", "hn"},
+                {"hunan", "湖南", "hu", "nan", "2", "hn"},
+                {"jinan", "济南", "ji", "nan", "2", "jn"},
+                {"xinan", "西南", "xi", "nan", "2", "xn"},
+                {"fangan", "反感", "fan", "gan", "3", "fg"},
+                {"fangan", "方案", "fang", "an", "4", "fa"},
+                {"dangan", "档案", "dang", "an", "4", "da"},
+                {"dangan", "单干", "dan", "gan", "3", "dg"},
+                {"xian", "西安", "xi", "an", "2", "xa"}
+            };
+            for (String[] ac : ambigCases) {
+                String key = ac[0], word = ac[1], s1 = ac[2], s2 = ac[3];
+                int brk = Integer.parseInt(ac[4]);
+                String jp = ac[5];
+                String digits = Dict.digitsOf(key);
+                List<String> locked = e.candidates(digits, 20, Dict.MODE_T9, Arrays.asList(s1, s2));
+                check(locked.contains(word), "T9 locked [" + s1 + "," + s2 + "] must include " + word + ": " + locked);
+                List<String> broken = e.candidates(key, 20, Dict.MODE_FULL,
+                        Collections.<String>emptyList(), Arrays.asList(brk));
+                check(broken.contains(word), "FULL break " + s1 + "'" + s2 + " must include " + word + ": " + broken);
+                check(Arrays.asList(s1, s2).equals(real.splitWordSyllables(word, key)),
+                        "splitWordSyllables(" + word + "," + key + ") == [" + s1 + "," + s2 + "]");
+                if ("蛋糕".equals(word)) {
+                    check("蛋糕".equals(locked.get(0)), "T9 326426 [dan,gao] must rank 蛋糕 #1: " + locked);
+                    check("蛋糕".equals(broken.get(0)), "FULL dan'gao must rank 蛋糕 #1: " + broken);
+                    check(e.candidates(jp, 20, Dict.MODE_FULL).contains("蛋糕"),
+                            "jianpin dg must include 蛋糕");
+                }
+            }
+            // Cross-disambiguation: locking [fan,gan] shows 反感 and excludes 方案; [fang,an] shows 方案 and excludes 反感
+            List<String> fanGan = e.candidates(Dict.digitsOf("fangan"), 20, Dict.MODE_T9, Arrays.asList("fan", "gan"));
+            check(fanGan.contains("反感") && !fanGan.contains("方案"),
+                    "T9 [fan,gan] must include 反感 and exclude 方案: " + fanGan);
+            List<String> fangAn = e.candidates(Dict.digitsOf("fangan"), 20, Dict.MODE_T9, Arrays.asList("fang", "an"));
+            check(fangAn.contains("方案") && !fangAn.contains("反感"),
+                    "T9 [fang,an] must include 方案 and exclude 反感: " + fangAn);
         }
         System.out.println("T9EditTest PASS: " + checks + " checks");
     }

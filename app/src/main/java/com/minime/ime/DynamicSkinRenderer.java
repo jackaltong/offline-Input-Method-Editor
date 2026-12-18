@@ -50,16 +50,70 @@ final class DynamicSkinRenderer {
             "✨ 火树银花", "🌸 樱花飘落", "🎆 新年烟花"
     };
 
+    static boolean isHiddenUnlocked(Context c, String skinId) {
+        if (c == null || !SkinRedeemStore.isHiddenSkin(skinId)) return false;
+        String csv = c.getSharedPreferences("minime", 0)
+                .getString(SkinRedeemStore.PREF_UNLOCKED_SKINS, "");
+        return SkinRedeemStore.parseUnlocked(csv).contains(skinId);
+    }
+
+    /**
+     * Redeems a hidden/premium skin code and persists the unlock locally.
+     * Returns the resolved skin ID if valid (whether newly or previously unlocked), or null if invalid.
+     */
+    static String redeemSkinCode(Context c, String rawCode) {
+        String skinId = SkinRedeemStore.resolveSkinId(rawCode);
+        if (skinId == null || c == null) return null;
+        android.content.SharedPreferences prefs = c.getSharedPreferences("minime", 0);
+        String oldCsv = prefs.getString(SkinRedeemStore.PREF_UNLOCKED_SKINS, "");
+        String newCsv = SkinRedeemStore.unlockInCsv(oldCsv, skinId);
+        if (!newCsv.equals(oldCsv)) {
+            prefs.edit().putString(SkinRedeemStore.PREF_UNLOCKED_SKINS, newCsv).apply();
+        }
+        return skinId;
+    }
+
+    static String[] availableSkinIds(Context c) {
+        java.util.List<String> ids = new java.util.ArrayList<String>(SKIN_IDS.length + 2);
+        for (String id : SKIN_IDS) ids.add(id);
+        if (c != null) {
+            String csv = c.getSharedPreferences("minime", 0)
+                    .getString(SkinRedeemStore.PREF_UNLOCKED_SKINS, "");
+            java.util.Set<String> unlocked = SkinRedeemStore.parseUnlocked(csv);
+            for (String hiddenId : SkinRedeemStore.allHiddenSkinIds()) {
+                if (unlocked.contains(hiddenId)) ids.add(hiddenId);
+            }
+        }
+        return ids.toArray(new String[0]);
+    }
+
+    static String[] availableSkinLabels(Context c) {
+        java.util.List<String> labels = new java.util.ArrayList<String>(SKIN_LABELS.length + 2);
+        for (String lb : SKIN_LABELS) labels.add(lb);
+        if (c != null) {
+            String csv = c.getSharedPreferences("minime", 0)
+                    .getString(SkinRedeemStore.PREF_UNLOCKED_SKINS, "");
+            java.util.Set<String> unlocked = SkinRedeemStore.parseUnlocked(csv);
+            for (String hiddenId : SkinRedeemStore.allHiddenSkinIds()) {
+                if (unlocked.contains(hiddenId)) {
+                    String label = SkinRedeemStore.labelFor(hiddenId);
+                    if (label != null) labels.add(label);
+                }
+            }
+        }
+        return labels.toArray(new String[0]);
+    }
+
     static String currentId(Context c) {
         String id = c.getSharedPreferences("minime", 0).getString(PREF_KEY, SKIN_NONE);
         if (LEGACY_SKIN_CHRISTMAS.equals(id)) return SKIN_CHRISTMAS_CLASSIC;
         for (String known : SKIN_IDS) if (known.equals(id)) return id;
+        if (isHiddenUnlocked(c, id)) return id;
         return SKIN_NONE;
     }
 
     static boolean isChristmasSkin(String id) {
         return SKIN_CHRISTMAS_GOLD.equals(id)
-                || SKIN_CHRISTMAS_CLASSIC.equals(id)
                 || SKIN_CHRISTMAS_PINK.equals(id);
     }
 
@@ -87,6 +141,8 @@ final class DynamicSkinRenderer {
     // Cached offscreen backdrop & pre-baked sprites
     private Bitmap backdrop;
     private Bitmap[] sprites;
+    private ChristmasTree3DRenderer christmasTree3D;
+    private ScenicHiddenSkinRenderer scenicHidden;
 
     // Zero-GC flat particle pools (max 140 particles)
     private static final int MAX_P = 140;
@@ -155,6 +211,7 @@ final class DynamicSkinRenderer {
             for (Bitmap b : sprites) if (b != null) b.recycle();
             sprites = null;
         }
+        if (christmasTree3D != null) christmasTree3D.release();
     }
 
     /** Advances particle physics using clamped dt and draws backdrop + effect layer. */
@@ -189,6 +246,8 @@ final class DynamicSkinRenderer {
 
         if (SKIN_METEOR.equals(skinId)) {
             stepAndDrawMeteor(canvas, dt, effectGain);
+        } else if (SKIN_CHRISTMAS_CLASSIC.equals(skinId)) {
+            if (christmasTree3D != null) christmasTree3D.stepAndDraw(canvas, dt, elapsedSec, effectGain);
         } else if (isChristmasSkin(skinId)) {
             stepAndDrawChristmas(canvas, dt, effectGain);
         } else if (SKIN_SPARKS.equals(skinId)) {
@@ -197,6 +256,8 @@ final class DynamicSkinRenderer {
             stepAndDrawSakura(canvas, dt, effectGain);
         } else if (SKIN_FIREWORKS.equals(skinId)) {
             stepAndDrawFireworks(canvas, dt, effectGain);
+        } else if (SkinRedeemStore.isScenicHiddenSkin(skinId)) {
+            if (scenicHidden != null) scenicHidden.stepAndDraw(canvas, skinId, dt, elapsedSec, effectGain);
         }
 
         canvas.restore();
@@ -224,6 +285,10 @@ final class DynamicSkinRenderer {
                     makeGlowSprite(36, 0xFFFFFFFF, 0xCC9BE4FF, 0x004A8BFF),
                     makeGlowSprite(24, 0xFFFFF8DC, 0x99FFE094, 0x00FFD066)
             };
+        } else if (SKIN_CHRISTMAS_CLASSIC.equals(skinId)) {
+            if (christmasTree3D == null) christmasTree3D = new ChristmasTree3DRenderer(density);
+            christmasTree3D.drawStaticBackdrop(bc, width, height);
+            sprites = null;
         } else if (isChristmasSkin(skinId)) {
             drawChristmasArtBackdrop(bc);
             if (SKIN_CHRISTMAS_GOLD.equals(skinId)) {
@@ -287,6 +352,10 @@ final class DynamicSkinRenderer {
                     makeGlowSprite(30, 0xFFFFFFFF, 0xEEFF7BE8, 0x00B5179E), // magenta
                     makeGlowSprite(30, 0xFFFFFFFF, 0xEE7CFFAE, 0x0000B86B)  // jade
             };
+        } else if (SkinRedeemStore.isScenicHiddenSkin(skinId)) {
+            if (scenicHidden == null) scenicHidden = new ScenicHiddenSkinRenderer(density);
+            scenicHidden.drawStaticBackdrop(bc, skinId, width, height);
+            sprites = null;
         }
     }
 
@@ -297,11 +366,9 @@ final class DynamicSkinRenderer {
         artW = width;
         artH = height;
         if (appContext == null) return;
-        String asset = SKIN_CHRISTMAS_GOLD.equals(skinId) ? AppStrings.SKIN_GOLD
-                : SKIN_CHRISTMAS_PINK.equals(skinId) ? AppStrings.SKIN_PINK
-                : AppStrings.SKIN_CLASSIC;
+        String asset = SKIN_CHRISTMAS_PINK.equals(skinId) ? AppStrings.SKIN_PINK : AppStrings.SKIN_GOLD;
         Bitmap art = null;
-        try (InputStream in = AssetCodec.open(appContext.getAssets().open(asset), asset)) {
+        try (InputStream in = AssetCodec.open(appContext, asset)) {
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
             art = BitmapFactory.decodeStream(in, null, opts);
@@ -453,6 +520,12 @@ final class DynamicSkinRenderer {
             for (int i = 0; i < 3; i++) {
                 sLife[i] = -i * 0.75f; // staggered launches
             }
+        } else if (SKIN_CHRISTMAS_CLASSIC.equals(skinId)) {
+            activeCount = 0;
+            if (christmasTree3D != null) christmasTree3D.initSnow2D();
+        } else if (SkinRedeemStore.isScenicHiddenSkin(skinId)) {
+            activeCount = 0;
+            if (scenicHidden != null) scenicHidden.initParticles();
         }
     }
 

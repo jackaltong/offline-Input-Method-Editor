@@ -178,6 +178,16 @@ public final class NextWordPredictor {
             }
         }
 
+        if (userLexicon != null && userLexicon.hasDeletedWords() && !priors.isEmpty()) {
+            java.util.Iterator<String> it = priors.keySet().iterator();
+            while (it.hasNext()) {
+                String cand = it.next();
+                String clean = stripLeadingPunct(cand);
+                if (userLexicon.isDeleted(cand) || (!clean.isEmpty() && userLexicon.isDeleted(clean))) {
+                    it.remove();
+                }
+            }
+        }
         if (priors.isEmpty()) return Collections.emptyList();
 
         // Sort pool by base prior descending

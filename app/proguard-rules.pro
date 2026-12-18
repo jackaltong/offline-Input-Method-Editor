@@ -13,6 +13,7 @@
 -keep public class com.minime.ime.BackgroundActivity
 -keep public class com.minime.ime.VaultActivity
 -keep public class com.minime.ime.QuickReplyActivity
+-keep public class com.minime.ime.DictManagerActivity
 
 # Keep JNI class name & native method signatures for dynamic RegisterNatives in JNI_OnLoad;
 # all other methods/fields inside NeuralReranker are still freely shrunk & obfuscated.
@@ -22,7 +23,9 @@
     private static native boolean nativeHasNeon();
     private static native double[] nativeScoreBatch(long, int[], int[], int[], long);
     private static native boolean nativeVerifyApp(java.lang.Object);
-    private static native void nativeUnmaskAsset(byte[], int, int, long);
+    private static native long nativeMencOpen(java.lang.Object, byte[], java.lang.String);
+    private static native int nativeMencDecryptChunk(long, int, byte[], int, byte[], boolean);
+    private static native void nativeMencClose(long);
 }
 
 # Strip verbose debug/info logs in release builds

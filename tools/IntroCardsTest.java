@@ -60,6 +60,9 @@ public final class IntroCardsTest {
         check(in0.statusChip.contains("演示"), "input status chip labeled 演示");
         check(in0.secondaryLine.contains("\n点击拼音字母间定位光标，点「分词」插入隔音符"),
                 "segmentation hint has its own dedicated clear line");
+        check(in0.footnote.contains("2 秒内") && in0.footnote.contains("撤回重选")
+                && !in0.footnote.contains("恢复误选拼音"),
+                "scene 0 explains Plan B 2s undo and plain-Chinese 撤回重选");
         IntroFeatureCards.ActionResult rIn1 = st.performPrimaryAction(IntroFeatureCards.INDEX_INPUT);
         IntroFeatureCards.CardVisual in1 = st.visualFor(IntroFeatureCards.INDEX_INPUT, "12:30");
         check(!in1.primaryLine.equals(in0.primaryLine), "input primary action changes visible primaryLine");
@@ -67,6 +70,8 @@ public final class IntroCardsTest {
         st.performPrimaryAction(IntroFeatureCards.INDEX_INPUT);
         IntroFeatureCards.CardVisual in2 = st.visualFor(IntroFeatureCards.INDEX_INPUT, "12:30");
         check(in2.secondaryLine.contains("自用高频词辅助提醒"), "scene 3 covers frequent hint");
+        check(in2.secondaryLine.contains("计算器") && in2.footnote.contains("返回"),
+                "scene 3 introduces built-in calculator and return switcher");
         st.performPrimaryAction(IntroFeatureCards.INDEX_INPUT);
         check(st.inputScene == 0, "input scene wraps back to 0");
 

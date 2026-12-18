@@ -1,4 +1,5 @@
 import com.minime.ime.BigramLm;
+import com.minime.ime.CharTrigramLm;
 import com.minime.ime.Dict;
 import com.minime.ime.NeuralReranker;
 import com.minime.ime.PinyinEngine;
@@ -55,6 +56,14 @@ public final class CompoundRankingTest {
 
         PinyinEngine engine = new PinyinEngine(dict);
         engine.setBigramLm(bigram);
+        java.io.File charLmFile = new java.io.File(new java.io.File(args[0]).getParentFile(), "charlm.bin");
+        if (charLmFile.exists()) {
+            CharTrigramLm clm = new CharTrigramLm();
+            try (FileInputStream in = new FileInputStream(charLmFile)) {
+                clm.load(in);
+            }
+            engine.setCharTrigramLm(clm);
+        }
         engine.setUserLexicon(userLex);
 
         // 1. Must work cleanly EVEN WITHOUT NeuralReranker (e.g. AI reranking disabled / budget timeout)
@@ -141,6 +150,98 @@ public final class CompoundRankingTest {
         check("maidongxi suppresses S: 1+2 spam",
                 mdx.contains("买东西") && !mdx.contains("麦东西") && !mdx.contains("埋东西"),
                 "got=" + mdx);
+
+        // 5. Productive 1+2 verb+noun compounds (full, T9 locked, no-NN, and with chat context)
+        checkRank(engine, "jiereshui", Dict.MODE_FULL, "接热水", 1);
+        checkRank(engine, "daoreshui", Dict.MODE_FULL, "倒热水", 2);
+        checkRank(engine, "hereshui", Dict.MODE_FULL, "喝热水", 1);
+        checkRank(engine, "nakuaidi", Dict.MODE_FULL, "拿快递", 2);
+        checkRank(engine, "jikuaidi", Dict.MODE_FULL, "寄快递", 2);
+        checkRank(engine, "jianjidan", Dict.MODE_FULL, "煎鸡蛋", 1);
+        checkRank(engine, "guankongtiao", Dict.MODE_FULL, "关空调", 1);
+        checkRank(engine, "xiudiannao", Dict.MODE_FULL, "修电脑", 1);
+        checkRank(engine, "maizaofan", Dict.MODE_FULL, "买早饭", 1);
+        checkRank(engine, "paokafei", Dict.MODE_FULL, "泡咖啡", 1);
+
+        // Context-mode fluency preservation (e.g. chat history "因为倒热水" must NOT demote 接热水!)
+        engine.setContextText("因为倒热水");
+        engine.setContextWord("热水");
+        List<String> ctxFull = engine.candidates("jiereshui", 12, Dict.MODE_FULL);
+        check("ctx=因为倒热水 jiereshui -> 接热水 #1",
+                !ctxFull.isEmpty() && "接热水".equals(ctxFull.get(0)), "got=" + ctxFull);
+        List<String> ctxT9Lock = engine.candidates(Dict.digitsOf("jiereshui"), 12, Dict.MODE_T9,
+                java.util.Collections.singletonList("jie"));
+        check("ctx=因为倒热水 T9 lock[jie] -> 接热水 #1",
+                !ctxT9Lock.isEmpty() && "接热水".equals(ctxT9Lock.get(0)), "got=" + ctxT9Lock);
+        engine.setContextText(null);
+        engine.setContextWord(null);
+
+        // Without NN: 1+2 verb+noun phrases must still rank cleanly (not pruned behind 届热水/到热水)
+        engine.setNeuralReranker(null);
+        checkRank(engine, "jiereshui", Dict.MODE_FULL, "接热水", 1);
+        checkRank(engine, "daoreshui", Dict.MODE_FULL, "倒热水", 1);
+        checkRank(engine, "hereshui", Dict.MODE_FULL, "喝热水", 1);
+        checkRank(engine, "jianjidan", Dict.MODE_FULL, "煎鸡蛋", 1);
+        checkRank(engine, "chonghuafei", Dict.MODE_FULL, "充话费", 1);
+        engine.setNeuralReranker(reranker);
+
+        // 6. Modern vocabulary coverage & homophone calibration (v1.48.0)
+        checkRank(engine, "jiangwei", Dict.MODE_FULL, "降维", 1);
+        checkRank(engine, "jiangweidaji", Dict.MODE_FULL, "降维打击", 1);
+        checkRank(engine, Dict.digitsOf("jiangweidaji"), Dict.MODE_T9, "降维打击", 1);
+        checkRank(engine, Dict.digitsOf("jiangwei"), Dict.MODE_T9, "降维", 3);
+        checkRank(engine, "suanli", Dict.MODE_FULL, "算力", 1);
+        checkRank(engine, "biyuan", Dict.MODE_FULL, "闭源", 1);
+        checkRank(engine, "shuangxiu", Dict.MODE_FULL, "双休", 1);
+        checkRank(engine, "danxiu", Dict.MODE_FULL, "单休", 1);
+        checkRank(engine, "zhijiabi", Dict.MODE_FULL, "质价比", 1);
+        checkRank(engine, "kelidu", Dict.MODE_FULL, "颗粒度", 1);
+        checkRank(engine, "huadabing", Dict.MODE_FULL, "画大饼", 1);
+        checkRank(engine, "fanchagan", Dict.MODE_FULL, "反差感", 1);
+        checkRank(engine, "gaoqingshang", Dict.MODE_FULL, "高情商", 1);
+        checkRank(engine, "daoshoushouru", Dict.MODE_FULL, "到手收入", 1);
+        checkRank(engine, "mianmizhifu", Dict.MODE_FULL, "免密支付", 1);
+        checkRank(engine, "dazi", Dict.MODE_FULL, "搭子", 3);
+
+        // 7. Everyday colloquial expressions, exclamations, X死我了 hyperboles,
+        //    trailing modal particles & degree-adverb + adjective patterns (v1.52.0)
+        checkRank(engine, "wodetianna", Dict.MODE_FULL, "我的天呐", 1);
+        checkRank(engine, "wodetianna", Dict.MODE_FULL, "我的天哪", 2);
+        checkRank(engine, Dict.digitsOf("wodetianna"), Dict.MODE_T9, "我的天呐", 2);
+        checkRank(engine, "tianna", Dict.MODE_FULL, "天呐", 1);
+        checkRank(engine, "wodetianla", Dict.MODE_FULL, "我的天啦", 1);
+        checkRank(engine, "wodetianye", Dict.MODE_FULL, "我的天耶", 1);
+        checkRank(engine, "wodemaye", Dict.MODE_FULL, "我的妈耶", 1);
+        checkRank(engine, "aiyowodetianna", Dict.MODE_FULL, "哎哟我的天呐", 1);
+        checkRank(engine, "woleigequ", Dict.MODE_FULL, "我勒个去", 1);
+        checkRank(engine, "wulegedayu", Dict.MODE_FULL, "无了个大语", 1);
+        checkRank(engine, "wofule", Dict.MODE_FULL, "我服了", 1);
+        checkRank(engine, "wozhendefule", Dict.MODE_FULL, "我真的服了", 1);
+        checkRank(engine, "zhenshide", Dict.MODE_FULL, "真是的", 1);
+        checkRank(engine, "leisiwole", Dict.MODE_FULL, "累死我了", 1);
+        checkRank(engine, "xiangsiwole", Dict.MODE_FULL, "想死我了", 1);
+        checkRank(engine, "jisiwole", Dict.MODE_FULL, "急死我了", 1);
+        checkRank(engine, "tongsiwole", Dict.MODE_FULL, "痛死我了", 1);
+        checkRank(engine, "lengsiwole", Dict.MODE_FULL, "冷死我了", 1);
+        checkRank(engine, "chengsiwole", Dict.MODE_FULL, "撑死我了", 1);
+        checkRank(engine, "qishiba", Dict.MODE_FULL, "其实吧", 1);
+        checkRank(engine, "bunengba", Dict.MODE_FULL, "不能吧", 1);
+        checkRank(engine, "yinggaiba", Dict.MODE_FULL, "应该吧", 1);
+        checkRank(engine, "wananla", Dict.MODE_FULL, "晚安啦", 1);
+        checkRank(engine, "meishiya", Dict.MODE_FULL, "没事呀", 1);
+        checkRank(engine, "duideya", Dict.MODE_FULL, "对的呀", 1);
+        checkRank(engine, "zhenlipu", Dict.MODE_FULL, "真离谱", 1);
+        checkRank(engine, "haowuyu", Dict.MODE_FULL, "好无语", 1);
+        checkRank(engine, "haofanren", Dict.MODE_FULL, "好烦人", 1);
+        // Unseen compositional colloquial patterns (not atomic in dict.bin -> algorithm generalization)
+        checkRank(engine, "zhenchouxiang", Dict.MODE_FULL, "真抽象", 1);
+        checkRank(engine, "haochouxiang", Dict.MODE_FULL, "好抽象", 1);
+        checkRank(engine, "zeihaochi", Dict.MODE_FULL, "贼好吃", 1);
+        checkRank(engine, "chifanla", Dict.MODE_FULL, "吃饭啦", 1);
+        checkRank(engine, "xiabanla", Dict.MODE_FULL, "下班啦", 1);
+        checkRank(engine, "shuijiaola", Dict.MODE_FULL, "睡觉啦", 1);
+        checkRank(engine, "dagaiba", Dict.MODE_FULL, "大概吧", 1);
+        checkRank(engine, "wozhidaola", Dict.MODE_FULL, "我知道啦", 1);
 
         System.out.printf(Locale.ROOT, "CompoundRankingTest %s: %d checks (%d failures)%n",
                 failures == 0 ? "PASS" : "FAIL", checks, failures);

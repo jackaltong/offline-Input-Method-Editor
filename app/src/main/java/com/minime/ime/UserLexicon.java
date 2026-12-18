@@ -24,8 +24,11 @@ public final class UserLexicon {
     private static final int MAX_ENTRIES = 5000;
     private static final int MAX_BIGRAMS = 2000;
     private static final int MAX_REJECTIONS = 500;
+    private static final int MAX_DELETED = 2000;
     private static final float TOUCH_EMA = 0.05f;
     private static final float TOUCH_CLAMP = 0.35f;
+    public static final double DEFAULT_HALF_LIFE_DAYS = 45.0;
+    private static final double MS_PER_DAY = 86_400_000.0;
 
     private final File file;
     private final File profileFile;
@@ -33,6 +36,8 @@ public final class UserLexicon {
     private final Map<Character, Integer> charFromWords = new HashMap<>();
     private final Map<String, String> readings = new HashMap<>();
     private final Map<String, Long> selections = new HashMap<>();
+    private final Map<String, Long> lastUsed = new HashMap<>();
+    private long clockOverrideMs = -1L;
     private final Map<String, java.util.Set<String>> fullIndex = new HashMap<>();
     private final Map<String, java.util.Set<String>> digitIndex = new HashMap<>();
     private final Map<String, java.util.Set<String>> fuzzyIndex = new HashMap<>();
@@ -46,6 +51,8 @@ public final class UserLexicon {
     // P2: Personal error model: confusion counts [typed 0..9][target 0..9] & rejected corrections
     private final int[][] errorConfusion = new int[10][10];
     private final Map<String, Integer> rejectedCorrections = new HashMap<>();
+    // User-deleted multi-char words/composed phrases suppressed from candidates until re-learned or cleared.
+    private final java.util.LinkedHashSet<String> deletedWords = new java.util.LinkedHashSet<>();
     private final Object ioLock = new Object();
     private long dictRevision, profileRevision, writeRequest;
     private boolean writeQueued;
@@ -64,6 +71,15 @@ public final class UserLexicon {
         this.profileFile = new File(dir, "userprofile.tsv");
     }
 
+    /** Optional deterministic clock override for host unit tests ({@code < 0} restores live wall clock). */
+    public synchronized void setClockForTest(long epochMs) {
+        this.clockOverrideMs = epochMs;
+    }
+
+    private long nowMs() {
+        return clockOverrideMs >= 0L ? clockOverrideMs : System.currentTimeMillis();
+    }
+
     public void load() {
         synchronized (ioLock) {
             synchronized (this) { loadMemory(); }
@@ -75,6 +91,7 @@ public final class UserLexicon {
         charFromWords.clear();
         readings.clear();
         selections.clear();
+        lastUsed.clear();
         fullIndex.clear(); digitIndex.clear(); fuzzyIndex.clear(); initIndex.clear();
         dictRevision++;
         sequence = 0;
@@ -83,6 +100,7 @@ public final class UserLexicon {
         if (!file.exists()) {
             return;
         }
+        long loadNow = nowMs();
         try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(file), UTF8))) {
             String line;
             while ((line = r.readLine()) != null) {
@@ -98,13 +116,19 @@ public final class UserLexicon {
                     counts.put(fields[0], clamped);
                     adjustWordChars(fields[0], clamped);
                     if (fields.length >= 3 && validKey(fields[2])) readings.put(fields[0], fields[2]);
-                    if (fields.length >= 4) {
+                    if (fields.length >= 4 && !fields[3].isEmpty()) {
                         long order = Long.parseLong(fields[3]);
                         if (order > 0 && order < Long.MAX_VALUE) {
                             selections.put(fields[0], order);
                             sequence = Math.max(sequence, order);
                         }
                     }
+                    long ts = loadNow;
+                    if (fields.length >= 5 && !fields[4].isEmpty()) {
+                        long parsedTs = Long.parseLong(fields[4]);
+                        if (parsedTs > 0L && parsedTs < Long.MAX_VALUE) ts = parsedTs;
+                    }
+                    lastUsed.put(fields[0], ts);
                     if (counts.size() >= MAX_ENTRIES) break;
                 } catch (NumberFormatException ignored) {
                 }
@@ -117,6 +141,7 @@ public final class UserLexicon {
     private void clearProfileMemory() {
         userBigrams.clear();
         rejectedCorrections.clear();
+        deletedWords.clear();
         for (int o = 0; o < 2; o++) {
             java.util.Arrays.fill(touchMeanX[o], 0f);
             java.util.Arrays.fill(touchMeanY[o], 0f);
@@ -134,7 +159,7 @@ public final class UserLexicon {
             String line;
             while ((line = r.readLine()) != null) {
                 String[] f = line.split("\t", -1);
-                if (f.length < 3) continue;
+                if (f.length < 2) continue;
                 try {
                     if ("BG".equals(f[0]) && f.length >= 4 && userBigrams.size() < MAX_BIGRAMS) {
                         int c = Integer.parseInt(f[3]);
@@ -165,6 +190,10 @@ public final class UserLexicon {
                         if (c > 0 && f[1].matches("[2-9]{3,40}") && validWord(f[2])) {
                             rejectedCorrections.put(f[1] + "\t" + f[2], Math.min(c, 999));
                         }
+                    } else if ("DL".equals(f[0]) && f.length >= 2 && deletedWords.size() < MAX_DELETED) {
+                        if (validDeletableWord(f[1])) {
+                            deletedWords.add(f[1]);
+                        }
                     }
                 } catch (NumberFormatException ignored) {
                 }
@@ -182,9 +211,11 @@ public final class UserLexicon {
         String word, prevWordReading;
         int prevWordCount;
         long prevWordSelection;
+        long prevWordLastUsed;
         String compound, prevCompoundReading;
         int prevCompoundCount;
         long prevCompoundSelection;
+        long prevCompoundLastUsed;
         String bigramKey;
         int prevBigramCount;
         char errTyped, errTarget;
@@ -212,6 +243,7 @@ public final class UserLexicon {
             r.prevWordCount = count(word);
             r.prevWordReading = readings.get(word);
             r.prevWordSelection = selection(word);
+            r.prevWordLastUsed = lastUsedAt(word);
             learn(word, reading);
         }
         if (explicitPick && previousText != null && !previousText.isEmpty() && reading != null) {
@@ -221,6 +253,7 @@ public final class UserLexicon {
                 r.prevCompoundCount = count(comp);
                 r.prevCompoundReading = readings.get(comp);
                 r.prevCompoundSelection = selection(comp);
+                r.prevCompoundLastUsed = lastUsedAt(comp);
                 learn(comp, previousKey + reading);
             }
         }
@@ -274,8 +307,8 @@ public final class UserLexicon {
     /** Rolls back all personalization updates captured in {@code r}. */
     public synchronized void rollback(LearnReceipt r) {
         if (r == null) return;
-        restoreWord(r.word, r.prevWordCount, r.prevWordReading, r.prevWordSelection);
-        restoreWord(r.compound, r.prevCompoundCount, r.prevCompoundReading, r.prevCompoundSelection);
+        restoreWord(r.word, r.prevWordCount, r.prevWordReading, r.prevWordSelection, r.prevWordLastUsed);
+        restoreWord(r.compound, r.prevCompoundCount, r.prevCompoundReading, r.prevCompoundSelection, r.prevCompoundLastUsed);
         if (r.bigramKey != null) {
             if (r.prevBigramCount <= 0) userBigrams.remove(r.bigramKey);
             else userBigrams.put(r.bigramKey, r.prevBigramCount);
@@ -297,7 +330,7 @@ public final class UserLexicon {
         }
     }
 
-    private void restoreWord(String word, int prevCount, String prevReading, long prevSelection) {
+    private void restoreWord(String word, int prevCount, String prevReading, long prevSelection, long prevLastUsed) {
         if (word == null) return;
         int curCount = count(word);
         String currentReading = readings.get(word);
@@ -305,6 +338,7 @@ public final class UserLexicon {
             counts.remove(word);
             if (curCount > 0) adjustWordChars(word, -curCount);
             selections.remove(word);
+            lastUsed.remove(word);
             if (currentReading != null) {
                 readings.remove(word);
                 index(word, currentReading, false);
@@ -314,6 +348,8 @@ public final class UserLexicon {
             if (prevCount != curCount) adjustWordChars(word, prevCount - curCount);
             if (prevSelection > 0) selections.put(word, prevSelection);
             else selections.remove(word);
+            if (prevLastUsed > 0L) lastUsed.put(word, prevLastUsed);
+            else lastUsed.remove(word);
             if (currentReading != null && !currentReading.equals(prevReading)) {
                 index(word, currentReading, false);
                 if (prevReading != null) {
@@ -456,6 +492,39 @@ public final class UserLexicon {
         return c == null ? 0 : c;
     }
 
+    /**
+     * Time-decayed effective selection count using a 45-day half-life
+     * ({@code count * 0.5^(ageDays / 45)}). Always evaluated against the live
+     * wall clock (never frozen at startup).
+     */
+    public synchronized double effectiveCount(String word) {
+        int raw = count(word);
+        if (raw <= 0) return 0.0;
+        Long ts = lastUsed.get(word);
+        if (ts == null || ts <= 0L) return raw;
+        double ageDays = Math.max(0.0, (nowMs() - ts) / MS_PER_DAY);
+        if (ageDays <= 0.0) return raw;
+        return raw * Math.pow(0.5, ageDays / DEFAULT_HALF_LIFE_DAYS);
+    }
+
+    /**
+     * Smoothed personal log-domain boost for multi-character words combining
+     * 45-day half-life decay with Bayesian confidence shrinkage
+     * ({@code eff / (eff + 1.2)}) so a single accidental tap cannot hijack
+     * common words forever, while repeated personal words converge rapidly.
+     */
+    public synchronized double personalWordBoost(String word) {
+        double eff = effectiveCount(word);
+        if (eff <= 0.0) return 0.0;
+        double confidence = eff / (eff + 1.2);
+        return confidence * Math.log1p(eff) * 1.5;
+    }
+
+    private long lastUsedAt(String word) {
+        Long ts = lastUsed.get(word);
+        return ts == null ? 0L : ts;
+    }
+
     /** Returns how many times {@code singleChar} occurred inside user-committed multi-char words. */
     public synchronized int charFromWordCount(String singleChar) {
         if (singleChar == null || singleChar.length() != 1 || charFromWords.isEmpty()) return 0;
@@ -521,8 +590,106 @@ public final class UserLexicon {
         return key != null && !key.isEmpty() && key.length() <= 60 && key.matches("[a-z]+");
     }
 
+    /**
+     * Deletes a user-selected or composed candidate:
+     *   1. Removes any learned user frequency, reading index, and user bigram entries for {@code word}.
+     *   2. For multi-character words (length >= 2), records {@code word} in the persistent suppression
+     *      set so engine-composed phrases, dictionary entries, and predictions stop surfacing it until
+     *      the user clears the user dictionary or explicitly re-assembles/re-learns it.
+     *   3. For single Han characters, only clears personal frequency/bigrams (never bans a single char).
+     */
+    public synchronized boolean deleteCandidate(String word) {
+        if (!validDeletableWord(word)) return false;
+        boolean changed = false;
+        Integer oldCount = counts.remove(word);
+        if (oldCount != null && oldCount > 0) {
+            adjustWordChars(word, -oldCount);
+            changed = true;
+        }
+        String oldReading = readings.remove(word);
+        if (oldReading != null) {
+            index(word, oldReading, false);
+            changed = true;
+        }
+        if (selections.remove(word) != null) changed = true;
+        if (lastUsed.remove(word) != null) changed = true;
+        if (changed) {
+            dirty = true;
+            dictRevision++;
+        }
+
+        boolean profileChanged = false;
+        if (!userBigrams.isEmpty()) {
+            java.util.Iterator<Map.Entry<String, Integer>> it = userBigrams.entrySet().iterator();
+            while (it.hasNext()) {
+                String k = it.next().getKey();
+                int tab = k.indexOf('\t');
+                if (tab > 0) {
+                    String a = k.substring(0, tab);
+                    String b = k.substring(tab + 1);
+                    if (word.equals(a) || word.equals(b)) {
+                        it.remove();
+                        profileChanged = true;
+                    }
+                }
+            }
+        }
+        if (!rejectedCorrections.isEmpty()) {
+            String suffix = "\t" + word;
+            java.util.Iterator<String> it = rejectedCorrections.keySet().iterator();
+            while (it.hasNext()) {
+                if (it.next().endsWith(suffix)) {
+                    it.remove();
+                    profileChanged = true;
+                }
+            }
+        }
+        int cpLen = word.codePointCount(0, word.length());
+        if (cpLen >= 2) {
+            deletedWords.remove(word);
+            deletedWords.add(word);
+            while (deletedWords.size() > MAX_DELETED) {
+                java.util.Iterator<String> it = deletedWords.iterator();
+                if (it.hasNext()) { it.next(); it.remove(); } else break;
+            }
+            profileChanged = true;
+        }
+        if (profileChanged) {
+            profileDirty = true;
+            profileRevision++;
+        }
+        return changed || profileChanged;
+    }
+
+    public synchronized boolean hasDeletedWords() {
+        return !deletedWords.isEmpty();
+    }
+
+    public synchronized boolean isDeleted(String word) {
+        return word != null && !deletedWords.isEmpty() && deletedWords.contains(word);
+    }
+
+    public synchronized int deletedCount() {
+        return deletedWords.size();
+    }
+
+    private static boolean validDeletableWord(String word) {
+        if (word == null || word.isEmpty() || word.length() > 24) return false;
+        boolean hasHan = false;
+        for (int i = 0; i < word.length(); i++) {
+            char c = word.charAt(i);
+            if (c == '\t' || c == '\n' || c == '\r') return false;
+            if ((c >= 0x3400 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF)) hasHan = true;
+        }
+        return hasHan;
+    }
+
     public synchronized void learn(String word, String key) {
         if (!validWord(word)) return;
+        if (deletedWords.remove(word)) {
+            profileDirty = true;
+            profileRevision++;
+        }
         Integer old = counts.get(word);
         int oldVal = old == null ? 0 : old;
         int nextVal = Math.min(oldVal + 1, 9999);
@@ -534,6 +701,7 @@ public final class UserLexicon {
             index(word, key, true);
         }
         selections.put(word, ++sequence);
+        lastUsed.put(word, nowMs());
         dirty = true;
         dictRevision++;
         if (counts.size() > MAX_ENTRIES) {
@@ -560,6 +728,27 @@ public final class UserLexicon {
         return result;
     }
 
+    /** Recall learned phrases whose code/pinyin starts with {@code prefix} (length strictly greater). */
+    public synchronized java.util.List<Dict.Entry> prefix(String prefix, int limit, int mode) {
+        java.util.List<Dict.Entry> result = new java.util.ArrayList<>();
+        if (prefix == null || prefix.isEmpty() || limit <= 0 || readings.isEmpty()) return result;
+        for (Map.Entry<String, String> e : readings.entrySet()) {
+            String key = e.getValue();
+            if (key == null || key.length() <= prefix.length()) continue;
+            String code = mode == Dict.MODE_T9 ? Dict.digitsOf(key)
+                    : mode == Dict.MODE_FUZZY ? Dict.fuzzyKey(key) : key;
+            if (code.length() > prefix.length() && code.startsWith(prefix)) {
+                result.add(new Dict.Entry(e.getKey(), key, 64));
+            }
+        }
+        java.util.Collections.sort(result, (a, b) -> {
+            int d = Long.compare(selection(b.word), selection(a.word));
+            if (d == 0) d = Integer.compare(count(b.word), count(a.word));
+            return d == 0 ? a.word.compareTo(b.word) : d;
+        });
+        return result.size() > limit ? new java.util.ArrayList<>(result.subList(0, limit)) : result;
+    }
+
     /** Recall learned words matching a mixed full+initial token sequence (e.g. ["z","m","ban"]). */
     public synchronized java.util.List<Dict.Entry> matchMixed(java.util.List<String> tokens) {
         java.util.List<Dict.Entry> result = new java.util.ArrayList<>();
@@ -577,6 +766,37 @@ public final class UserLexicon {
             byte[] kb = key.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
             if (Syllables.matchesTokens(kb, 0, kb.length, tokens)) {
                 result.add(new Dict.Entry(word, key, 64));
+            }
+        }
+        java.util.Collections.sort(result, (a, b) -> {
+            int d = Long.compare(selection(b.word), selection(a.word));
+            if (d == 0) d = Integer.compare(count(b.word), count(a.word));
+            return d == 0 ? a.word.compareTo(b.word) : d;
+        });
+        return result;
+    }
+
+    /** Recall learned phrases whose initials match T9 {@code digits} and optional leading initial locks. */
+    public synchronized java.util.List<Dict.Entry> matchT9Initials(String digits, java.util.List<String> locks) {
+        java.util.List<Dict.Entry> result = new java.util.ArrayList<>();
+        if (digits == null || digits.length() < 2) return result;
+        int lockCount = locks == null ? 0 : locks.size();
+        for (Map.Entry<String, java.util.Set<String>> bucket : initIndex.entrySet()) {
+            String init = bucket.getKey();
+            if (init.length() != digits.length()) continue;
+            if (!Dict.digitsOf(init).equals(digits)) continue;
+            boolean ok = true;
+            for (int k = 0; k < lockCount; k++) {
+                String tok = locks.get(k);
+                if (tok == null || tok.isEmpty() || init.charAt(k) != tok.charAt(0)) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok) continue;
+            for (String word : bucket.getValue()) {
+                String key = readings.get(word);
+                if (key != null) result.add(new Dict.Entry(word, key, 64));
             }
         }
         java.util.Collections.sort(result, (a, b) -> {
@@ -609,10 +829,14 @@ public final class UserLexicon {
 
     private void trim() {
         String weakest = null;
-        int min = Integer.MAX_VALUE;
+        double minEff = Double.POSITIVE_INFINITY;
+        long oldestSel = Long.MAX_VALUE;
         for (Map.Entry<String, Integer> e : counts.entrySet()) {
-            if (e.getValue() < min) {
-                min = e.getValue();
+            double eff = effectiveCount(e.getKey());
+            long sel = selection(e.getKey());
+            if (eff < minEff - 1e-9 || (Math.abs(eff - minEff) <= 1e-9 && sel < oldestSel)) {
+                minEff = eff;
+                oldestSel = sel;
                 weakest = e.getKey();
             }
         }
@@ -622,6 +846,7 @@ public final class UserLexicon {
             String key = readings.remove(weakest);
             if (key != null) index(weakest, key, false);
             selections.remove(weakest);
+            lastUsed.remove(weakest);
         }
     }
 
@@ -631,6 +856,7 @@ public final class UserLexicon {
             charFromWords.clear();
             readings.clear();
             selections.clear();
+            lastUsed.clear();
             fullIndex.clear(); digitIndex.clear(); fuzzyIndex.clear(); initIndex.clear();
             clearProfileMemory();
             sequence = 0;
@@ -685,7 +911,8 @@ public final class UserLexicon {
                     for (Map.Entry<String, Integer> e : counts.entrySet()) {
                         snapshot.append(e.getKey()).append('\t').append(e.getValue()).append('\t')
                                 .append(readings.containsKey(e.getKey()) ? readings.get(e.getKey()) : "")
-                                .append('\t').append(selection(e.getKey())).append('\n');
+                                .append('\t').append(selection(e.getKey()))
+                                .append('\t').append(lastUsedAt(e.getKey())).append('\n');
                     }
                     text = snapshot.toString();
                 } else {
@@ -715,6 +942,9 @@ public final class UserLexicon {
                     }
                     for (Map.Entry<String, Integer> e : rejectedCorrections.entrySet()) {
                         ps.append("RJ\t").append(e.getKey()).append('\t').append(e.getValue()).append('\n');
+                    }
+                    for (String dw : deletedWords) {
+                        ps.append("DL\t").append(dw).append('\n');
                     }
                     profileText = ps.toString();
                 } else {

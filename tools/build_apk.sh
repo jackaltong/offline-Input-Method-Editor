@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Build MiniIME without Gradle:
-#   lock private assets -> aapt2 -> javac -> R8 (obfuscate+shrink + archive mapping)
-#   -> NDK (hidden JNI + RegisterNatives + cert check + asset keystream) -> zipalign -> apksigner.
+#   Plan-1 MENC v1 asset packaging (open-licensed plaintext + SHA-256 manifest,
+#   proprietary AES-256-GCM + HKDF + cert-bound + C-layer MK fragments)
+#   -> aapt2 -> javac -> R8 (obfuscate+shrink + archive mapping)
+#   -> NDK (hidden JNI + RegisterNatives + cert check + MK fragments) -> zipalign -> apksigner.
 #
 # Requires (set via env or edit below):
 #   ANDROID_JAR     path to platforms/android-XX/android.jar
@@ -25,33 +27,78 @@ VERSION_NAME="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$APP/Androi
 MAPPING_ARCHIVE="${MAPPING_OUT:-$(dirname "$APK")/mapping-${VERSION_NAME:-unknown}.txt}"
 
 rm -rf "$OUT"
-mkdir -p "$OUT/res" "$OUT/classes" "$OUT/dex" "$OUT/gen"
+mkdir -p "$OUT/res" "$OUT/classes" "$OUT/dex" "$OUT/gen" "$OUT/packer_classes"
 mkdir -p "$OUT/notices/licenses"
 cp "$ROOT/NOTICE" "$OUT/notices/NOTICE.txt"
 cp "$ROOT/tools/lexicon/licenses/"* "$OUT/notices/licenses/"
 
-# Ephemeral per-build 128-bit key shared strictly between locked assets and libminime_lm.so.
+# Resolve signing keystore upfront so BOTH MENC HKDF certificate binding and native
+# tamper verification match the exact keystore signing this APK (works seamlessly for
+# both official release builds and local open-source fork debug builds).
+IS_RELEASE_SIGN=0
+if [ -n "${RELEASE_KEYSTORE:-}" ]; then
+  IS_RELEASE_SIGN=1
+  KS="$RELEASE_KEYSTORE"
+  KS_PASS="${RELEASE_KS_PASS:?Set RELEASE_KS_PASS when RELEASE_KEYSTORE is set}"
+  KEY_PASS="${RELEASE_KEY_PASS:-$KS_PASS}"
+  KEYTOOL_ALIAS_ARGS=()
+  APKSIGNER_ALIAS_ARGS=()
+  if [ -n "${RELEASE_KEY_ALIAS:-}" ]; then
+    KEYTOOL_ALIAS_ARGS=(-alias "$RELEASE_KEY_ALIAS")
+    APKSIGNER_ALIAS_ARGS=(--ks-key-alias "$RELEASE_KEY_ALIAS")
+  fi
+else
+  KS="${DEBUG_KEYSTORE:-$HOME/.android/debug.keystore}"
+  KS_PASS="android"
+  KEY_PASS="android"
+  KEYTOOL_ALIAS_ARGS=(-alias androiddebugkey)
+  APKSIGNER_ALIAS_ARGS=(--ks-key-alias androiddebugkey)
+  mkdir -p "$(dirname "$KS")"
+  if [ ! -f "$KS" ]; then
+    keytool -genkeypair -keystore "$KS" -alias androiddebugkey -keyalg RSA -keysize 2048 \
+      -validity 10000 -storepass android -keypass android \
+      -dname "CN=Android Debug, O=Android, C=US" >/dev/null 2>&1
+  fi
+fi
+
+CERT_HEX="$(keytool -list -v -keystore "$KS" -storepass "$KS_PASS" "${KEYTOOL_ALIAS_ARGS[@]}" 2>/dev/null \
+  | awk '/SHA256:/ {gsub(":", "", $2); print tolower($2); exit}')"
+if [ "${#CERT_HEX}" -ne 64 ]; then
+  echo "error: failed to extract 64-hex SHA-256 from keystore ($KS)" >&2
+  exit 1
+fi
+
+CERT_DEF=()
+if [ "$IS_RELEASE_SIGN" -eq 1 ]; then
+  CERT_MASK_HEX="$(python3 -c 'import secrets; print(f"0x{secrets.randbelow(254)+1:02x}")')"
+  CERT_BYTES="$(python3 -c '
+h = "'"$CERT_HEX"'"
+m = int("'"$CERT_MASK_HEX"'", 16)
+print(",".join(f"0x{(int(h[i:i+2],16)^m):02x}u" for i in range(0, 64, 2)))
+')"
+  CERT_DEF=("-DMINIIME_CERT_BYTES=$CERT_BYTES" "-DMINIIME_CERT_MASK=${CERT_MASK_HEX}u")
+fi
+
 NDK_DIR="${ANDROID_NDK_HOME:-${NDK_HOME:-}}"
 if [ -z "$NDK_DIR" ] && [ -d "$HOME/Library/Android/sdk/ndk" ]; then
   NDK_DIR="$(ls -d "$HOME/Library/Android/sdk/ndk"/* 2>/dev/null | sort -V | tail -1 || true)"
 fi
+
 ASSET_DIR="$APP/assets"
-ASSET_KEY_DEFS=()
-if [ "${DISABLE_ASSET_LOCK:-0}" != "1" ] && [ -n "$NDK_DIR" ] && [ -f "$ROOT/tools/lock_assets.py" ]; then
-  echo "[0/7] lock private assets (MNB1/MNB2 zero-bloat)"
-  if [ -n "${ASSET_KEY_HEX:-}" ] && [ "${#ASSET_KEY_HEX}" -eq 32 ]; then
-    K0_HEX="${ASSET_KEY_HEX:0:16}"
-    K1_HEX="${ASSET_KEY_HEX:16:16}"
-  else
-    KEY_PAIR="$(python3 -c 'import os; b=os.urandom(16); print(b[:8].hex(), b[8:].hex())')"
-    K0_HEX="${KEY_PAIR%% *}"
-    K1_HEX="${KEY_PAIR##* }"
-  fi
-  python3 "$ROOT/tools/lock_assets.py" "$APP/assets" "$OUT/assets_locked" "$K0_HEX" "$K1_HEX"
-  ASSET_DIR="$OUT/assets_locked"
-  K0_MASKED="$(python3 -c "print(f'0x{(int(\"$K0_HEX\",16)^0xA55A5AA5A55A5AA5):016x}ULL')")"
-  K1_MASKED="$(python3 -c "print(f'0x{(int(\"$K1_HEX\",16)^0x3C3CC3C33C3CC3C3):016x}ULL')")"
-  ASSET_KEY_DEFS=("-DMINIIME_ASSET_K0=$K0_MASKED" "-DMINIIME_ASSET_K1=$K1_MASKED")
+MENC_CFLAGS=()
+if [ "${DISABLE_ASSET_LOCK:-0}" != "1" ] && [ -n "$NDK_DIR" ] && [ -f "$ROOT/tools/MencPacker.java" ]; then
+  echo "[0/7] pack assets (MENC-Seal v2: open plaintext + native-only 3-factor AES-256-GCM)"
+  javac -encoding UTF-8 -d "$OUT/packer_classes" \
+    "$APP/java/com/minime/ime/BuildFlags.java" \
+    "$APP/java/com/minime/ime/AppStrings.java" \
+    "$APP/java/com/minime/ime/NeuralReranker.java" \
+    "$APP/java/com/minime/ime/ProtectedAssetStore.java" \
+    "$ROOT/tools/MencPacker.java"
+  MK_ARG="${MINIME_ASSET_MK_HEX:-random}"
+  java -cp "$OUT/packer_classes" MencPacker \
+    "$APP/assets" "$OUT/assets_packed" "$OUT/menc_key_fragments.h" "$MK_ARG" "$CERT_HEX"
+  ASSET_DIR="$OUT/assets_packed"
+  MENC_CFLAGS=("-I$OUT" "-DMINIIME_HAVE_MENC_FRAGMENTS=1")
 fi
 
 echo "[1/7] aapt2 compile"
@@ -71,9 +118,20 @@ echo "[2/7] aapt2 link"
   "$OUT/res/resources.zip"
 
 echo "[3/7] javac"
-find "$APP/java" "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
-# Java 8's compiler symbols include LambdaMetafactory; the platform stub does
-# not. R8/D8 below desugars lambdas/method references for the API 21 minimum.
+mkdir -p "$OUT/gen/com/minime/ime"
+REQ_INTEGRITY="false"
+if [ "$IS_RELEASE_SIGN" -eq 1 ] && [ -n "$NDK_DIR" ]; then
+  REQ_INTEGRITY="true"
+fi
+cat > "$OUT/gen/com/minime/ime/BuildFlags.java" <<EOF
+package com.minime.ime;
+final class BuildFlags {
+    static final boolean REQUIRE_NATIVE_INTEGRITY = $REQ_INTEGRITY;
+    private BuildFlags() {}
+}
+EOF
+find "$APP/java" -name '*.java' ! -name 'BuildFlags.java' > "$OUT/sources.txt"
+find "$OUT/gen" -name '*.java' >> "$OUT/sources.txt"
 javac --release 8 -encoding UTF-8 \
   -classpath "$ANDROID_JAR" \
   -d "$OUT/classes" @"$OUT/sources.txt"
@@ -97,39 +155,20 @@ else
     --output "$OUT/dex" @"$OUT/classes.txt"
 fi
 
-echo "[5/7] native JNI (minime_lm: hidden symbols + RegisterNatives + cert check + asset keystream)"
-CERT_DEF=()
-if [ -n "${RELEASE_KEYSTORE:-}" ]; then
-  KS="$RELEASE_KEYSTORE"
-  KS_PASS="${RELEASE_KS_PASS:?Set RELEASE_KS_PASS when RELEASE_KEYSTORE is set}"
-  ALIAS_FLAG=()
-  if [ -n "${RELEASE_KEY_ALIAS:-}" ]; then
-    ALIAS_FLAG=(-alias "$RELEASE_KEY_ALIAS")
-  fi
-  CERT_HEX="$(keytool -list -v -keystore "$KS" -storepass "$KS_PASS" "${ALIAS_FLAG[@]}" 2>/dev/null \
-    | awk '/SHA256:/ {gsub(":", "", $2); print tolower($2); exit}')"
-  if [ "${#CERT_HEX}" -eq 64 ]; then
-    CERT_BYTES="$(python3 -c '
-h = "'"$CERT_HEX"'"
-print(",".join(f"0x{(int(h[i:i+2],16)^0x5A):02x}u" for i in range(0, 64, 2)))
-')"
-    CERT_DEF=("-DMINIIME_CERT_BYTES=$CERT_BYTES")
-    echo "  embedded release cert tamper check (SHA-256 ${CERT_HEX:0:12}...)"
-  else
-    echo "error: failed to extract SHA-256 from RELEASE_KEYSTORE" >&2
-    exit 1
-  fi
+echo "[5/7] native JNI (minime_lm: hidden symbols + RegisterNatives + MENC-Seal v2 + cert guard)"
+if [ "$IS_RELEASE_SIGN" -eq 1 ]; then
+  echo "  cert binding & anti-repackaging guard: SHA-256 ${CERT_HEX:0:12}... (fail-closed .so)"
 fi
 
 if [ -n "$NDK_DIR" ] && [ -f "$APP/jni/minime_lm.c" ]; then
   TOOLCHAIN="$(ls -d "$NDK_DIR/toolchains/llvm/prebuilt"/*/bin 2>/dev/null | head -1)"
   mkdir -p "$OUT/native/lib/arm64-v8a" "$OUT/native/lib/armeabi-v7a" "$OUT/native/lib/x86_64"
-  COMMON_CFLAGS=(-O3 -shared -fPIC -fvisibility=hidden -Wall -Wextra -Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL -s)
-  "$TOOLCHAIN/aarch64-linux-android21-clang" "${COMMON_CFLAGS[@]}" "${CERT_DEF[@]}" "${ASSET_KEY_DEFS[@]}" \
+  COMMON_CFLAGS=(-O3 -shared -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections -Wall -Wextra -Wl,--gc-sections -Wl,-z,relro -Wl,-z,now -Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL -s)
+  "$TOOLCHAIN/aarch64-linux-android21-clang" "${COMMON_CFLAGS[@]}" "${CERT_DEF[@]}" "${MENC_CFLAGS[@]}" \
     "$APP/jni/minime_lm.c" -lm -o "$OUT/native/lib/arm64-v8a/libminime_lm.so"
-  "$TOOLCHAIN/armv7a-linux-androideabi21-clang" "${COMMON_CFLAGS[@]}" -mfpu=neon "${CERT_DEF[@]}" "${ASSET_KEY_DEFS[@]}" \
+  "$TOOLCHAIN/armv7a-linux-androideabi21-clang" "${COMMON_CFLAGS[@]}" -mfpu=neon "${CERT_DEF[@]}" "${MENC_CFLAGS[@]}" \
     "$APP/jni/minime_lm.c" -lm -o "$OUT/native/lib/armeabi-v7a/libminime_lm.so"
-  "$TOOLCHAIN/x86_64-linux-android21-clang" "${COMMON_CFLAGS[@]}" "${CERT_DEF[@]}" "${ASSET_KEY_DEFS[@]}" \
+  "$TOOLCHAIN/x86_64-linux-android21-clang" "${COMMON_CFLAGS[@]}" "${CERT_DEF[@]}" "${MENC_CFLAGS[@]}" \
     "$APP/jni/minime_lm.c" -lm -o "$OUT/native/lib/x86_64/libminime_lm.so"
   ls -lh "$OUT/native/lib"/*/libminime_lm.so
 else
@@ -140,7 +179,6 @@ echo "[6/7] package"
 cp "$OUT/base.apk" "$OUT/unsigned.apk"
 (cd "$OUT/dex" && zip -q "$OUT/unsigned.apk" classes.dex)
 if [ -d "$OUT/native/lib" ]; then
-  # Store native libraries uncompressed so zipalign -p aligns them for direct mmap loading.
   (cd "$OUT/native" && zip -q -0 -r "$OUT/unsigned.apk" lib)
 fi
 
@@ -151,30 +189,12 @@ else
   echo "warn: zipalign does not support -P 16; falling back to -p 4" >&2
   "$BUILD_TOOLS/zipalign" -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
 fi
-if [ -n "${RELEASE_KEYSTORE:-}" ]; then
-  KS="$RELEASE_KEYSTORE"
-  KS_PASS="${RELEASE_KS_PASS:?Set RELEASE_KS_PASS when RELEASE_KEYSTORE is set}"
-  KEY_PASS="${RELEASE_KEY_PASS:-$KS_PASS}"
-  ALIAS_ARGS=()
-  if [ -n "${RELEASE_KEY_ALIAS:-}" ]; then
-    ALIAS_ARGS=(--ks-key-alias "$RELEASE_KEY_ALIAS")
-  fi
-  "$BUILD_TOOLS/apksigner" sign --ks "$KS" "${ALIAS_ARGS[@]}" \
-    --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
-    --out "$APK" "$OUT/aligned.apk"
-else
-  KS="${DEBUG_KEYSTORE:-$HOME/.android/debug.keystore}"
-  mkdir -p "$(dirname "$KS")"
-  if [ ! -f "$KS" ]; then
-    keytool -genkeypair -keystore "$KS" -alias androiddebugkey -keyalg RSA -keysize 2048 \
-      -validity 10000 -storepass android -keypass android \
-      -dname "CN=Android Debug, O=Android, C=US" >/dev/null 2>&1
-  fi
+if [ "$IS_RELEASE_SIGN" -ne 1 ]; then
   echo "warn: RELEASE_KEYSTORE unset; signing with local debug keystore ($KS) — NOT for public release" >&2
-  "$BUILD_TOOLS/apksigner" sign --ks "$KS" --ks-key-alias androiddebugkey \
-    --ks-pass pass:android --key-pass pass:android \
-    --out "$APK" "$OUT/aligned.apk"
 fi
+"$BUILD_TOOLS/apksigner" sign --ks "$KS" "${APKSIGNER_ALIAS_ARGS[@]}" \
+  --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
+  --out "$APK" "$OUT/aligned.apk"
 "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | head -5
 
 echo
