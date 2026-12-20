@@ -84,7 +84,9 @@ class CleanLanguageSupplementsTest(unittest.TestCase):
 
         # README checks: up-to-date and no stale 1.24.0 / 890,498 / 同花顺 claims
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("MiniIME 1.58.2", readme)
+        self.assertIn("MiniIME 1.59.0", readme)
+        self.assertTrue((ROOT / "app/src/main/assets/poslm.bin").exists())
+        self.assertTrue((ROOT / "app/src/main/java/com/minime/ime/PosLm.java").exists())
         self.assertIn("作者立场声明", readme)
         self.assertIn("自用高频词辅助提醒", readme)
         # Permanent anti-pollution guardrails in dict & hotword scripts (v1.54.0)

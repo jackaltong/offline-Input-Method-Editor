@@ -37,7 +37,7 @@ public final class PinyinEngine {
     private static final int MIXED_WORD_CHOICES = 20;
     private static final double UE_ALIAS_PENALTY = 0.15;
     private static final double QWERTY_TRANSPOSE_PENALTY = 2.8;
-    private static final double QWERTY_DUP_DEL_PENALTY = 3.0;
+    private static final double QWERTY_DUP_DEL_PENALTY = 2.6;
     private static final double QWERTY_SUB_PENALTY = 3.8;
     private static final double QWERTY_EXTRA_DEL_PENALTY = 4.4;
     private static final double QWERTY_OMIT_INS_PENALTY = 4.6;
@@ -58,17 +58,29 @@ public final class PinyinEngine {
     private static final int RERANK_TOP_K = 16;
     private static final int RERANK_CTX_TOP_K = 20;
     private static final long RERANK_BUDGET_MS = 16L;
-    private static final double RERANK_NN_WEIGHT = 0.65;
-    private static final double RERANK_PMI_WEIGHT = 0.85;
-    private static final double RERANK_CTX_DELTA_WEIGHT = 0.25;
+    private static final double RERANK_NN_WEIGHT = 0.55;
+    private static final double RERANK_SHORT3_NN_WEIGHT = 0.36;
+    private static final double RERANK_MIXED_CLM_NN_WEIGHT = 0.24;
+    private static final double RERANK_PMI_WEIGHT = 0.90;
+    private static final double MIXED_CLM_BASELINE = -4.2;
+    private static final double MIXED_CLM_WEIGHT = 1.05;
+    private static final double MIXED_CLM_LEN_BONUS = 0.60;
+    private static final double MIXED_CLM_SINGLE_EXTRA = 0.50;
+    private static final double MIXED_UNATTESTED_MULTI_STITCH_PEN = 0.85;
+    private static final double MIXED_SEAM_PMI_FLOOR = -1.0;
+    private static final double MIXED_SEAM_PMI_WEIGHT = 0.55;
     private final Dict dict;
     private UserLexicon userLexicon;
     private ImportedLexicon importedLexicon;
     private BigramLm bigramLm;
     private CharTrigramLm charTrigramLm;
+    private int[] clmInitMask;
     private double charTrigramWeight = 1.15;
+    private PosLm posLm;
+    private double posLmWeight = 0.38;
     private NeuralReranker neuralReranker;
     private String contextWord;
+    private String contextWordPinyin;
     private String contextText;
     private boolean landscape;
     private boolean correctionEnabled = true;
@@ -83,10 +95,16 @@ public final class PinyinEngine {
     public void setUserLexicon(UserLexicon lexicon) { userLexicon = lexicon; }
     public void setImportedLexicon(ImportedLexicon lexicon) { importedLexicon = lexicon; }
     public void setBigramLm(BigramLm lm) { bigramLm = lm; }
-    public void setCharTrigramLm(CharTrigramLm lm) { charTrigramLm = lm; }
+    public void setCharTrigramLm(CharTrigramLm lm) { charTrigramLm = lm; clmInitMask = null; }
     public void setCharTrigramWeight(double weight) { charTrigramWeight = weight; }
+    public void setPosLm(PosLm lm) { posLm = lm; }
+    public void setPosLmWeight(double weight) { posLmWeight = weight; }
     public void setNeuralReranker(NeuralReranker reranker) { neuralReranker = reranker; }
-    public void setContextWord(String word) { contextWord = (word == null || word.isEmpty()) ? null : word; }
+    public void setContextWord(String word) {
+        contextWord = (word == null || word.isEmpty()) ? null : word;
+        contextWordPinyin = (contextWord != null && dict.isLoaded())
+                ? dict.primaryPinyinOf(contextWord) : null;
+    }
     public void setContextText(String text) { contextText = (text == null || text.isEmpty()) ? null : text; }
     public void setLandscape(boolean isLandscape) { landscape = isLandscape; }
     public void setCorrectionEnabled(boolean enabled) { correctionEnabled = enabled; }
@@ -156,6 +174,10 @@ public final class PinyinEngine {
     }
 
     double contextBonus(String firstWord) {
+        return contextBonus(firstWord, null);
+    }
+
+    double contextBonus(String firstWord, String firstWordKey) {
         if (contextWord == null || firstWord == null || firstWord.isEmpty()) return 0.0;
         double bonus = 0.0;
         if (bigramLm != null && bigramLm.isLoaded()) {
@@ -163,6 +185,16 @@ public final class PinyinEngine {
         }
         if (userLexicon != null) {
             bonus += userLexicon.userBigramBonus(contextWord, firstWord);
+        }
+        // Split-input compound recall: if contextWord + firstWord (e.g. 红烧+鳜鱼 -> 红烧鳜鱼,
+        // 爆炒+鸡丁 -> 爆炒鸡丁, 北京+大学 -> 北京大学) exists as a lexicalized entry in dict.bin,
+        // grant a calibrated compound context boost in O(log N) (~1 us).
+        if (contextWordPinyin != null && firstWordKey != null && !firstWordKey.isEmpty()
+                && contextWord.length() + firstWord.length() <= 6) {
+            int cf = dict.exactWordFreq(contextWord + firstWord, contextWordPinyin + firstWordKey);
+            if (cf > 0) {
+                bonus += Math.min(4.2, 0.55 * Math.log1p(cf));
+            }
         }
         return bonus;
     }
@@ -175,6 +207,10 @@ public final class PinyinEngine {
     }
 
     double transitionBonus(String prevWord, String currWord, boolean atEnd, String currKey) {
+        return transitionBonus(prevWord, currWord, atEnd, currKey, true);
+    }
+
+    double transitionBonus(String prevWord, String currWord, boolean atEnd, String currKey, boolean prevIsFirstSeg) {
         if (prevWord == null || prevWord.isEmpty() || currWord == null || currWord.isEmpty()) return 0.0;
         double bonus = 0.0;
         boolean explicitHit = false;
@@ -213,7 +249,9 @@ public final class PinyinEngine {
         }
         // Productive 1 + 2 everyday verb+noun & degree-adverb+adjective prior (e.g. 接热水, 拿快递,
         // 真离谱, 好无语, 好烦人, 超可爱, 挺不错) symmetric to the 2 + 1 nominal suffix prior.
-        if (atEnd && prevWord.length() == 1 && currWord.length() == 2
+        // Strictly gated to standalone 1+2 phrases (prevIsFirstSeg) so mid-sentence single-char
+        // verbs (e.g. 今晚+去+拿+出发) do not receive spurious unattested 1+2 boosts.
+        if (atEnd && prevIsFirstSeg && prevWord.length() == 1 && currWord.length() == 2
                 && (LEADING_ACTION_VERBS.indexOf(prevWord.charAt(0)) >= 0
                         || LEADING_DEGREE_ADVERBS.indexOf(prevWord.charAt(0)) >= 0)) {
             bonus += positiveExplicit ? 1.6 : 1.45;
@@ -234,6 +272,7 @@ public final class PinyinEngine {
                     if (ch == '是') bonus -= 3.2;
                     else if (ch == '不') bonus -= 2.8;
                     else if (ch == '正' || ch == '可') bonus -= 2.4;
+                    else if (ch == '得') bonus -= 1.8;
                 }
             }
         }
@@ -242,7 +281,7 @@ public final class PinyinEngine {
         // outrank incidental high-frequency homophones in both 26-key and T9.
         if (atEnd && prevWord.length() >= 2 && currWord.length() == 1
                 && NOMINAL_HEAD_SUFFIXES.indexOf(currWord.charAt(0)) >= 0) {
-            bonus += 1.2;
+            bonus += 2.1;
         }
         // Sentence-final colloquial modal particle prior (e.g. 我的天+呐, 晚安+啦, 没事+呀,
         // 对的+呀, 我的妈+耶, 不能+吧, 应该+吧, 其实+吧) so dedicated oral particles are not
@@ -312,8 +351,8 @@ public final class PinyinEngine {
                     Cand hit = selectedHits.get(h);
                     for (Cand prev : paths.get(start)) {
                         double tb = start == 0
-                                ? contextBonus(hit.word)
-                                : transitionBonus(prev.lastWord, hit.word, end == n, hit.key);
+                                ? contextBonus(hit.word, hit.key)
+                                : transitionBonus(prev.lastWord, hit.word, end == n, hit.key, prev.segCount == 1);
                         int bg = prev.bigramHits + (start > 0 && hasExplicitTransition(prev.lastWord, hit.word) ? 1 : 0);
                         choices.add(new Cand(prev.word + hit.word, prev.key + hit.key,
                                 prev.score + hit.score - (start == 0 ? 0 : WORD_PENALTY) + tb,
@@ -329,6 +368,12 @@ public final class PinyinEngine {
 
     private void addTrailingPredictions(String input, int mode, List<String> locks, List<Integer> breaks,
                                         List<List<Cand>> basePaths, List<Cand> predictions) {
+        addTrailingPredictions(input, mode, locks, breaks, basePaths, predictions, false);
+    }
+
+    private void addTrailingPredictions(String input, int mode, List<String> locks, List<Integer> breaks,
+                                        List<List<Cand>> basePaths, List<Cand> predictions,
+                                        boolean beamClmActive) {
         int maxTail = (mode == Dict.MODE_FULL) ? Syllables.MAX_LEN * 2 : Syllables.MAX_LEN;
         String trailingInitial = trailingInitialLock(locks);
         int trailingInitStart = trailingInitial == null ? -1 : prefixLockLength(locks);
@@ -351,15 +396,22 @@ public final class PinyinEngine {
                         : mode == Dict.MODE_FUZZY ? Dict.fuzzyKey(e.key) : e.key;
                 int remaining = key.length() - tail.length();
                 if (remaining <= 0) continue;
-                Cand hit = word(e, remaining * 1.5);
+                int eChars = e.word.codePointCount(0, e.word.length());
+                boolean inventsExtraSyl = beamClmActive && mode == Dict.MODE_FULL && tail.length() == 1 && eChars >= 2;
+                Cand hit = beamClmActive
+                        ? mixedWord(e, remaining * 1.5 + (inventsExtraSyl ? 2.0 : 0.0), true)
+                        : word(e, remaining * 1.5);
                 for (int i = 0; i < Math.min(3, preceding.size()); i++) {
                     Cand prev = preceding.get(i);
                     double tb = start == 0
-                            ? contextBonus(hit.word)
-                            : transitionBonus(prev.lastWord, hit.word, true, hit.key);
-                    int bg = prev.bigramHits + (start > 0 && hasExplicitTransition(prev.lastWord, hit.word) ? 1 : 0);
+                            ? contextBonus(hit.word, hit.key)
+                            : transitionBonus(prev.lastWord, hit.word, true, hit.key, prev.segCount == 1);
+                    boolean attestedBg = start > 0 && hasExplicitTransition(prev.lastWord, hit.word);
+                    int bg = prev.bigramHits + (attestedBg ? 1 : 0);
+                    double clmBonus = beamClmActive ? incrementalClmBonus(prev.word, hit.word, start > 0, attestedBg, true) : 0.0;
+                    if (inventsExtraSyl && clmBonus > 0.0) clmBonus = 0.0;
                     predictions.add(new Cand(prev.word + hit.word, prev.key + hit.key,
-                            prev.score + hit.score - (start == 0 ? 0 : WORD_PENALTY) + tb,
+                            prev.score + hit.score - (start == 0 ? 0 : WORD_PENALTY) + tb + clmBonus,
                             prev, e, 0, bg));
                 }
             }
@@ -388,23 +440,110 @@ public final class PinyinEngine {
         return sum;
     }
 
+    private Cand mixedWord(Dict.Entry e, double penalty, boolean softLenBonus) {
+        double lenFactor = softLenBonus ? MIXED_CLM_LEN_BONUS : 1.2;
+        return new Cand(e.word, e.key, score(e.word, e.freq)
+                + lenFactor * (e.word.codePointCount(0, e.word.length()) - 1) - penalty,
+                null, e, 0);
+    }
+
+    private int[] ensureClmInitMask() {
+        if (charTrigramLm == null || !charTrigramLm.isLoaded() || !dict.isLoaded()) return null;
+        int[] mask = clmInitMask;
+        if (mask != null && mask.length == charTrigramLm.vocabSize()) return mask;
+        int v = charTrigramLm.vocabSize();
+        mask = new int[v];
+        for (int id = 3; id < v; id++) {
+            char ch = charTrigramLm.idToChar(id);
+            if (ch != 0) mask[id] = dict.charInitialMask(ch);
+        }
+        clmInitMask = mask;
+        return mask;
+    }
+
+    /**
+     * Incremental length-neutral character-trigram fluency bonus for appending {@code word}
+     * after {@code prevWord} inside 26-key mixed/jianpin DP. Exact sum across all segments
+     * equals {@code MIXED_CLM_WEIGHT * (scoreTotal(sentence, true) - BASELINE * (L + 1))},
+     * eliminating segment-count tyranny without penalizing longer words.
+     */
+    private double incrementalClmBonus(String prevWord, String word, boolean hasPrev,
+                                       boolean attestedBigram, boolean atEnd) {
+        if (charTrigramLm == null || !charTrigramLm.isLoaded() || word == null || word.isEmpty()) {
+            return 0.0;
+        }
+        int prev2Id = CharTrigramLm.BOS;
+        int prev1Id = CharTrigramLm.BOS;
+        if (prevWord != null && !prevWord.isEmpty()) {
+            int plen = prevWord.length();
+            prev1Id = charTrigramLm.charId(prevWord.charAt(plen - 1));
+            if (plen >= 2) prev2Id = charTrigramLm.charId(prevWord.charAt(plen - 2));
+        }
+        return incrementalClmBonusIds(prev2Id, prev1Id, word, hasPrev, attestedBigram, atEnd);
+    }
+
+    private double incrementalClmBonusIds(int prev2Id, int prev1Id, String word, boolean hasPrev,
+                                          boolean attestedBigram, boolean atEnd) {
+        double segLogP = charTrigramLm.scoreSegment(prev2Id, prev1Id, word, atEnd);
+        int steps = word.length() + (atEnd ? 1 : 0);
+        double gain = MIXED_CLM_WEIGHT * (segLogP - MIXED_CLM_BASELINE * steps);
+        if (hasPrev && !attestedBigram) {
+            double spmi = charTrigramLm.seamPmiAt(prev2Id, prev1Id, word.charAt(0));
+            if (spmi < MIXED_SEAM_PMI_FLOOR) {
+                gain += MIXED_SEAM_PMI_WEIGHT * (spmi - MIXED_SEAM_PMI_FLOOR);
+            }
+        }
+        return gain;
+    }
+
+    /** Rescales a non-beam candidate (e.g. QWERTY typo or full-path prediction) onto the mixed beam-CLM scale. */
+    private Cand rescaleForMixedBeamClm(Cand c) {
+        if (c == null || charTrigramLm == null || !charTrigramLm.isLoaded()) return c;
+        double clm = incrementalClmBonus("", c.word, false, true, true);
+        int chars = c.word.codePointCount(0, c.word.length());
+        int segs = Math.max(1, c.segCount);
+        // Each segment originally received 1.2*(len_i - 1), summing to 1.2*(chars - segs);
+        // rescale to MIXED_CLM_LEN_BONUS*(chars - segs) so single-word typos and multi-word
+        // jianpin sentences share the exact same length-bonus scale.
+        double lenAdj = (MIXED_CLM_LEN_BONUS - 1.2) * Math.max(0, chars - segs);
+        return new Cand(c.word, c.key, c.score + lenAdj + clm, c.previous, c.entry, c.events, c.bigramHits, c.typed);
+    }
+
+    private static boolean allInitialChars(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (!Syllables.isInitialChar(s.charAt(i))) return false;
+        }
+        return true;
+    }
+
     /**
      * 26-key mixed full-pinyin + initial-letter (jianpin) sentence DP table.
-     * Supports pure jianpin ("sm" -> 什么, "bjdx" -> 北京大学), digraph initials
-     * ("shf" -> 收费/是否/生活费, "zhg" -> 中国/这个), intra-word mixed ("zmban" -> 怎么办,
-     * "jtian" -> 今天, "nih" -> 你好), and cross-word mixed sentences ("zmshoufei" -> 怎么收费).
+     * Supports pure jianpin ("sm" -> 什么, "bjdx" -> 北京大学, "jwqncf" -> 今晚请你吃饭),
+     * digraph initials ("shf" -> 收费/是否/生活费, "zhg" -> 中国/这个), intra-word mixed
+     * ("zmban" -> 怎么办, "jtian" -> 今天, "nih" -> 你好), and cross-word mixed sentences
+     * ("zmshoufei" -> 怎么收费).
+     *
+     * When {@code useBeamClm} is true (input length >= 3 and {@link CharTrigramLm} loaded),
+     * fuses incremental character-trigram fluency, weakest-seam PMI, and context-guided
+     * Bigram/CharLM successor rescue directly inside the beam so multi-segment everyday
+     * spoken sentences (e.g. 今晚+请+你+吃饭, 我+喜欢+你, 我+吃饭+了) outrank accidental
+     * fewer-segment rare-word collisions (e.g. 焦文期+能充分, 唯成分论).
      */
-    private List<List<Cand>> mixedSentenceTable(String input, List<Integer> breaks) {
+    private List<List<Cand>> mixedSentenceTable(String input, List<Integer> breaks, boolean useBeamClm) {
         int n = input.length();
         List<List<Cand>> paths = new ArrayList<>(n + 1);
         for (int i = 0; i <= n; i++) paths.add(new ArrayList<Cand>());
         paths.get(0).add(new Cand("", "", 0, null, null));
         List<String> noLocks = Collections.emptyList();
+        int[] initMask = useBeamClm ? ensureClmInitMask() : null;
+        char[] rescuedChars = useBeamClm ? new char[6] : null;
+        double[] rescuedScores = useBeamClm ? new double[6] : null;
         for (int end = 1; end <= n; end++) {
             List<Cand> choices = new ArrayList<>();
             int minStart = Math.max(0, end - MIXED_MAX_SPAN);
             for (int start = minStart; start < end; start++) {
-                if (paths.get(start).isEmpty()) continue;
+                List<Cand> prevBeam = paths.get(start);
+                if (prevBeam.isEmpty()) continue;
                 int spanLen = end - start;
                 String sub = input.substring(start, end);
                 List<Cand> hits = new ArrayList<>();
@@ -415,7 +554,7 @@ public final class PinyinEngine {
                             : dict.exact(sub, Dict.MODE_FULL);
                     for (Dict.Entry e : rawFull) {
                         if (allowed(e, start, noLocks, breaks)) {
-                            hits.add(word(e, 0));
+                            hits.add(mixedWord(e, 0, useBeamClm));
                             hasFullHits = true;
                         }
                     }
@@ -423,48 +562,189 @@ public final class PinyinEngine {
                 if (userLexicon != null) {
                     for (Dict.Entry e : userLexicon.exact(sub, Dict.MODE_FULL)) {
                         if (allowed(e, start, noLocks, breaks)) {
-                            hits.add(word(e, 0));
+                            hits.add(mixedWord(e, 0, useBeamClm));
                             hasFullHits = true;
                         }
                     }
                 }
-                if (!hasFullHits || spanLen == 1) {
-                    int spanLimit = spanLen == 1 ? 12 : (spanLen == 2 ? 24 : 16);
-                    addMixedSpanHits(sub, start, breaks, spanLimit, hits);
+                // Allow 2-char jianpin (e.g. se->十二, wa->晚安, fa->方案, la->恋爱) inside >=3-char
+                // inputs even when the 2 letters also form a full syllable (色/哇/发/拉).
+                if (!hasFullHits || spanLen == 1 || (spanLen == 2 && n >= 3)) {
+                    int spanLimit = spanLen == 1 ? (n >= 3 ? 24 : 12) : (spanLen == 2 ? 24 : 16);
+                    addMixedSpanHits(sub, start, breaks, spanLimit, hits, useBeamClm, useBeamClm && n >= 3);
+                }
+                // Bigram-guided multi-char initial successor rescue (e.g. 今晚+cf->吃饭, 明天+sb->上班)
+                if (start > 0 && !hasFullHits && (spanLen == 2 || spanLen == 3)
+                        && bigramLm != null && bigramLm.isLoaded()
+                        && dict.hasInitLength(spanLen) && allInitialChars(sub)) {
+                    List<String> bgTargets = new ArrayList<>();
+                    java.util.Set<String> seenBg = new java.util.HashSet<>();
+                    int bgPrevLim = Math.min(4, prevBeam.size());
+                    for (int b = 0; b < bgPrevLim; b++) {
+                        String lw = prevBeam.get(b).lastWord;
+                        if (lw == null || lw.isEmpty()) continue;
+                        for (String sw : bigramLm.topSuccessors(lw, 32)) {
+                            if (sw.codePointCount(0, sw.length()) == spanLen && seenBg.add(sw)) {
+                                bgTargets.add(sw);
+                            }
+                        }
+                    }
+                    if (!bgTargets.isEmpty()) {
+                        double initPen = 0.0;
+                        for (int k = 0; k < spanLen; k++) {
+                            initPen += isVowelInitial(sub.charAt(k)) ? INIT_VOWEL_PENALTY : INIT_CONSONANT_PENALTY;
+                        }
+                        for (Dict.Entry re : dict.matchInitialsWords(sub, bgTargets)) {
+                            hits.add(mixedWord(re, initPen, useBeamClm));
+                        }
+                    }
                 }
                 if (hits.isEmpty()) continue;
-                List<Cand> topHits = ranked(hits, MIXED_WORD_CHOICES);
-                for (int h = 0; h < topHits.size(); h++) {
-                    Cand hit = topHits.get(h);
-                    for (Cand prev : paths.get(start)) {
+                int choiceCap = (spanLen == 1 && n >= 3) ? 24 : MIXED_WORD_CHOICES;
+                List<Cand> topHits = ranked(hits, choiceCap);
+                java.util.Set<Character> coveredSingleChars = null;
+                if (useBeamClm && start > 0 && spanLen == 1) {
+                    coveredSingleChars = new java.util.HashSet<>(topHits.size() * 2);
+                    for (int h = 0; h < topHits.size(); h++) {
+                        String w = topHits.get(h).word;
+                        if (w.length() == 1) coveredSingleChars.add(w.charAt(0));
+                    }
+                }
+                int prevLim = (spanLen == 1 && prevBeam.size() > 24) ? 24 : prevBeam.size();
+                for (int pi = 0; pi < prevLim; pi++) {
+                    Cand prev = prevBeam.get(pi);
+                    int p2 = CharTrigramLm.BOS;
+                    int p1 = CharTrigramLm.BOS;
+                    if (useBeamClm && !prev.word.isEmpty()) {
+                        int plen = prev.word.length();
+                        p1 = charTrigramLm.charId(prev.word.charAt(plen - 1));
+                        if (plen >= 2) p2 = charTrigramLm.charId(prev.word.charAt(plen - 2));
+                    }
+                    for (int h = 0; h < topHits.size(); h++) {
+                        Cand hit = topHits.get(h);
                         double tb = start == 0
-                                ? contextBonus(hit.word)
-                                : transitionBonus(prev.lastWord, hit.word, end == n, hit.key);
-                        int bg = prev.bigramHits + (start > 0 && hasExplicitTransition(prev.lastWord, hit.word) ? 1 : 0);
+                                ? contextBonus(hit.word, hit.key)
+                                : transitionBonus(prev.lastWord, hit.word, end == n, hit.key, prev.segCount == 1);
+                        boolean attestedBg = start > 0 && tb > 0.0 && hasExplicitTransition(prev.lastWord, hit.word);
+                        int bg = prev.bigramHits + (attestedBg ? 1 : 0);
+                        double stitchPen = (useBeamClm && start > 0 && !attestedBg
+                                && prev.lastWord.length() >= 2 && hit.word.length() >= 2)
+                                ? MIXED_UNATTESTED_MULTI_STITCH_PEN : 0.0;
+                        // Spoken 1+1 collocation cohesion (e.g. 去+哪, 请+你, 在+哪, 帮+我, 给+你, 找+你):
+                        // high-PMI single-char pairs absent as 2-char entries in dict.bin should not be
+                        // double-penalized relative to 2-char homophones (e.g. 去年/青年), while still
+                        // preventing 3+ single-char fragmentation chains (e.g. 叫+我+请+你).
+                        double pairCohesion = (useBeamClm && start > 0 && attestedBg
+                                && prev.lastWord.length() == 1 && hit.word.length() == 1
+                                && prev.tailSingleRun == 1 && tb >= 1.0)
+                                ? (tb >= 1.6 ? Math.min(3.5, 1.55 * tb) : Math.min(2.0, 0.85 * tb)) : 0.0;
+                        // Explicitly negative 1+1 bigrams (e.g. 去->你: -0.20) should not outscore
+                        // positive 1+1 spoken pairs (e.g. 去->哪: +2.23) via pronoun unigram freq.
+                        if (useBeamClm && start > 0 && !attestedBg && tb < 0.0 && tb > -1.0
+                                && prev.lastWord.length() == 1 && hit.word.length() == 1) {
+                            pairCohesion -= 0.90;
+                        }
+                        double clmBonus = useBeamClm
+                                ? incrementalClmBonusIds(p2, p1, hit.word, start > 0, attestedBg, end == n)
+                                : 0.0;
                         choices.add(new Cand(prev.word + hit.word, prev.key + hit.key,
-                                prev.score + hit.score - (start == 0 ? 0 : WORD_PENALTY) + tb,
+                                prev.score + hit.score - (start == 0 ? 0 : WORD_PENALTY)
+                                        + tb - stitchPen + pairCohesion + clmBonus,
                                 prev, hit.entry, 0, bg));
                     }
                 }
+                // Context-guided single-character successor rescue via CharTrigramLm + BigramLm:
+                // surfaces high-fluency everyday verbs/adjectives ranked #25..#100 in unigram frequency
+                // (e.g. 今天好+l->冷/累, 我+z->找, 给我+d->打, 今晚+q->请/去) in microseconds.
+                if (useBeamClm && start > 0 && spanLen == 1 && initMask != null) {
+                    char initCh = sub.charAt(0);
+                    int initBit = (initCh >= 'a' && initCh <= 'z') ? (1 << (initCh - 'a')) : 0;
+                    if (initBit != 0) {
+                        double singlePen = (isVowelInitial(initCh) ? INIT_VOWEL_PENALTY : INIT_CONSONANT_PENALTY)
+                                + MIXED_CLM_SINGLE_EXTRA;
+                        int rescuePrevLim = Math.min(8, prevBeam.size());
+                        for (int pi = 0; pi < rescuePrevLim; pi++) {
+                            Cand prev = prevBeam.get(pi);
+                            String pw = prev.word;
+                            if (pw.isEmpty()) continue;
+                            int pLen = pw.length();
+                            int p1 = charTrigramLm.charId(pw.charAt(pLen - 1));
+                            int p2 = pLen >= 2 ? charTrigramLm.charId(pw.charAt(pLen - 2)) : CharTrigramLm.BOS;
+                            int rc = charTrigramLm.topMatchingNextChars(p2, p1, initMask, initBit,
+                                    rescuedChars, rescuedScores, 4);
+                            for (int ri = 0; ri < rc; ri++) {
+                                char ch = rescuedChars[ri];
+                                if (coveredSingleChars != null && coveredSingleChars.contains(ch)) continue;
+                                Dict.Entry re = dict.bestCharEntryWithInitial(ch, initCh);
+                                if (re == null) continue;
+                                Cand hit = mixedWord(re, singlePen, true);
+                                double tb = transitionBonus(prev.lastWord, hit.word, end == n, hit.key, prev.segCount == 1);
+                                boolean attestedBg = hasExplicitTransition(prev.lastWord, hit.word);
+                                int bg = prev.bigramHits + (attestedBg ? 1 : 0);
+                                double pairCohesion = (attestedBg && prev.lastWord.length() == 1
+                                        && hit.word.length() == 1 && prev.tailSingleRun == 1 && tb >= 1.0)
+                                        ? Math.min(1.5, 0.65 * tb) : 0.0;
+                                double clmBonus = incrementalClmBonusIds(p2, p1, hit.word, true, attestedBg, end == n);
+                                choices.add(new Cand(pw + hit.word, prev.key + hit.key,
+                                        prev.score + hit.score - WORD_PENALTY + tb + pairCohesion + clmBonus,
+                                        prev, re, 0, bg));
+                            }
+                        }
+                    }
+                }
             }
-            int beamWidth = n <= 12 ? 48 : (end == n ? 32 : 16);
-            paths.set(end, ranked(choices, beamWidth));
+            int beamWidth = n <= 12 ? (end == n ? 60 : (n >= 5 ? 40 : 32)) : (end == n ? 32 : 16);
+            if (useBeamClm && n == 4 && end == n && choices.size() > beamWidth) {
+                Collections.sort(choices);
+                List<Cand> diverse = new ArrayList<Cand>(beamWidth);
+                Map<String, Integer> pre2Seen = new HashMap<String, Integer>(32);
+                java.util.Set<String> seenW = new java.util.HashSet<String>(beamWidth * 2);
+                for (int ci = 0; ci < choices.size() && diverse.size() < beamWidth; ci++) {
+                    Cand cc = choices.get(ci);
+                    if (!seenW.add(cc.word)) continue;
+                    if (cc.segCount >= 2 && cc.word.length() == 4) {
+                        String p2 = cc.word.substring(0, 2);
+                        int packed = pre2Seen.containsKey(p2) ? pre2Seen.get(p2) : 0;
+                        int multi = packed & 0xFFFF;
+                        int ts = packed >>> 16;
+                        boolean trailingSingle = cc.entry != null && cc.entry.word.length() == 1;
+                        if (trailingSingle) {
+                            if (ts >= 1 || multi + ts >= 2) continue;
+                            ts++;
+                        } else {
+                            if (multi >= 2) continue;
+                            multi++;
+                        }
+                        pre2Seen.put(p2, (ts << 16) | multi);
+                    }
+                    diverse.add(cc);
+                }
+                paths.set(end, diverse);
+            } else {
+                paths.set(end, ranked(choices, beamWidth));
+            }
         }
         return paths;
     }
 
     private void addMixedSpanHits(String sub, int start, List<Integer> breaks, int limit, List<Cand> out) {
+        addMixedSpanHits(sub, start, breaks, limit, out, false, false);
+    }
+
+    private void addMixedSpanHits(String sub, int start, List<Integer> breaks, int limit, List<Cand> out,
+                                  boolean softLenBonus, boolean dropSingleExtra) {
         int len = sub.length();
         if (len == 1) {
             char c = sub.charAt(0);
             if (!Syllables.isInitialChar(c)) return;
-            double pen = (isVowelInitial(c) ? INIT_VOWEL_PENALTY : INIT_CONSONANT_PENALTY) + SINGLE_INIT_EXTRA;
-            for (Dict.Entry e : dict.exactTop(sub, Dict.MODE_INITIALS, limit)) {
-                out.add(word(e, pen));
+            double pen = (isVowelInitial(c) ? INIT_VOWEL_PENALTY : INIT_CONSONANT_PENALTY)
+                    + (dropSingleExtra ? MIXED_CLM_SINGLE_EXTRA : SINGLE_INIT_EXTRA);
+            for (Dict.Entry e : dict.exactTopUniqueInitials(sub, limit)) {
+                out.add(mixedWord(e, pen, softLenBonus));
             }
             if (userLexicon != null) {
                 for (Dict.Entry e : userLexicon.exact(sub, Dict.MODE_INITIALS)) {
-                    out.add(word(e, pen));
+                    out.add(mixedWord(e, pen, softLenBonus));
                 }
             }
             return;
@@ -476,11 +756,11 @@ public final class PinyinEngine {
             int tokLimit = mt.tokens.size() == 1 ? Math.min(limit, 10) : limit;
             double pen = mt.penalty + (mt.tokens.size() == 1 ? SINGLE_INIT_EXTRA : 0.0);
             for (Dict.Entry e : dict.matchMixed(mt.tokens, tokLimit)) {
-                out.add(word(e, pen));
+                out.add(mixedWord(e, pen, softLenBonus));
             }
             if (userLexicon != null) {
                 for (Dict.Entry e : userLexicon.matchMixed(mt.tokens)) {
-                    out.add(word(e, pen));
+                    out.add(mixedWord(e, pen, softLenBonus));
                 }
             }
         }
@@ -521,7 +801,10 @@ public final class PinyinEngine {
         int n = sub.length();
         if (out.size() >= 24 || pen > bestPen[0] + 5.0) return;
         if (pos == n) {
-            if (pen < bestPen[0]) bestPen[0] = pen;
+            // Only track bestPen among abbreviated tokenizations (abbrev > 0); full-syllable
+            // paths (abbrev == 0) are skipped by addMixedSpanHits and must not prune consonant+vowel
+            // 2-char jianpin (e.g. se->十二, wa->晚安, fa->方案, la->恋爱 with pen=6.4).
+            if (abbrev > 0 && pen < bestPen[0]) bestPen[0] = pen;
             out.add(new MixedTokens(new ArrayList<>(path), pen, abbrev));
             return;
         }
@@ -611,13 +894,13 @@ public final class PinyinEngine {
         List<Dict.Entry> allowedExact = locks.isEmpty() && breaks.isEmpty() ? exactEntries : new ArrayList<Dict.Entry>();
         for (Dict.Entry e : exactEntries) {
             if (allowed(e, 0, locks, breaks)) {
-                clean.add(word(e, -contextBonus(e.word)));
+                clean.add(word(e, -contextBonus(e.word, e.key)));
                 if (allowedExact != exactEntries) allowedExact.add(e);
             }
         }
         if (userLexicon != null) {
             for (Dict.Entry e : userLexicon.exact(input, mode)) {
-                if (allowed(e, 0, locks, breaks)) clean.add(word(e, -contextBonus(e.word)));
+                if (allowed(e, 0, locks, breaks)) clean.add(word(e, -contextBonus(e.word, e.key)));
             }
         }
         List<List<Cand>> sentPaths = sentenceTable(input, mode, locks, breaks);
@@ -728,6 +1011,7 @@ public final class PinyinEngine {
         }
         boolean allowMixedFull = mode == Dict.MODE_FULL && locks.isEmpty() && input.length() >= 2
                 && !cleanFullValid;
+        boolean mixedUsedBeamClm = false;
         if (!cleanFullValid || allowMixedFull) {
             if (!cleanFullValid && !ranUnifiedT9) {
                 // Reuse already-computed prefix paths from sentPaths instead of re-running
@@ -735,22 +1019,42 @@ public final class PinyinEngine {
                 addTrailingPredictions(input, mode, locks, breaks, sentPaths, predictions);
             }
             if (allowMixedFull) {
-                List<List<Cand>> mixedPaths = mixedSentenceTable(input, breaks);
+                boolean useBeamClm = charTrigramLm != null && charTrigramLm.isLoaded()
+                        && charTrigramWeight > 0.0 && input.length() >= 3;
+                List<List<Cand>> mixedPaths = mixedSentenceTable(input, breaks, useBeamClm);
                 List<Cand> mixedComplete = mixedPaths.get(input.length());
                 int beforePreds = predictions.size();
-                addTrailingPredictions(input, mode, locks, breaks, mixedPaths, predictions);
+                if (useBeamClm && beforePreds > 0) {
+                    for (int pi = 0; pi < beforePreds; pi++) {
+                        predictions.set(pi, rescaleForMixedBeamClm(predictions.get(pi)));
+                    }
+                }
+                addTrailingPredictions(input, mode, locks, breaks, mixedPaths, predictions, useBeamClm);
                 if (!mixedComplete.isEmpty()) {
                     usedMixedJianpin = true;
                     hasMixedComplete = true;
+                    mixedUsedBeamClm = useBeamClm;
+                    if (useBeamClm && !pool.isEmpty()) {
+                        for (int pi = 0; pi < pool.size(); pi++) {
+                            pool.set(pi, rescaleForMixedBeamClm(pool.get(pi)));
+                        }
+                    }
                     pool.addAll(mixedComplete);
                     // Let direct prefix completions (e.g. "so" -> 送/搜, "beij" -> 北京,
                     // "zmshoufe" -> 怎么收费) compete directly by score alongside jianpin words.
                     if (!predictions.isEmpty()) pool.addAll(predictions);
                 } else if (predictions.size() > beforePreds) {
                     usedMixedJianpin = true;
+                    mixedUsedBeamClm = useBeamClm;
                 }
                 if (correctionEnabled && breaks.isEmpty() && input.length() >= 4 && input.length() <= 24) {
-                    addQwertyCorrections(input, false, pool);
+                    if (mixedUsedBeamClm) {
+                        List<Cand> qwerty = new ArrayList<>();
+                        addQwertyCorrections(input, false, qwerty);
+                        for (Cand qc : qwerty) pool.add(rescaleForMixedBeamClm(qc));
+                    } else {
+                        addQwertyCorrections(input, false, pool);
+                    }
                 }
             }
         }
@@ -900,14 +1204,21 @@ public final class PinyinEngine {
                 boolean monoShrinkCorr = topE != null
                         && topE.word.codePointCount(0, topE.word.length()) == 1
                         && topComp != null && topComp.word.codePointCount(0, topComp.word.length()) >= 2;
+                boolean shrinkEditCorr = locks.isEmpty() && topE != null && topComp != null
+                        && input.length() <= 10 && topComp.segCount <= 2
+                        && topComp.word.codePointCount(0, topComp.word.length()) >= 4
+                        && topComp.word.codePointCount(0, topComp.word.length())
+                            > topE.word.codePointCount(0, topE.word.length());
                 boolean tailTruncCorr = topE != null && isTrailingKeyTruncation(topE, input, taps);
                 boolean multiEditCorr = topE != null && topE.events >= 2;
                 // Trailing-key truncations that throw away the user's latest keystroke (e.g. dajiah -> 大家,
-                // nihaom -> 你好) and multi-edit guesses (events >= 2) must not hijack a zero-edit
-                // completion using all typed digits; preserve normal score competition against genuine
-                // single-edit fuzzy/sub edits (e.g. sanhai -> 上海).
+                // nihaom -> 你好), multi-edit guesses (events >= 2), and shorter edited typos competing
+                // against longer zero-edit T9 mixed parses (e.g. 怎么了 vs 怎么可能 on 9366356) must not
+                // hijack a zero-edit completion using all typed digits; preserve normal score competition
+                // against genuine same-length single-edit fuzzy/sub edits (e.g. sanhai -> 上海).
                 double compCorrAdvantage = tailTruncCorr ? 4.2
-                        : (multiEditCorr ? 3.0 : (monoShrinkCorr ? 0.6 : 0.0));
+                        : (multiEditCorr ? 3.0
+                        : (monoShrinkCorr ? 0.6 : (shrinkEditCorr ? 2.2 : 0.0)));
                 boolean compBeatsCorr = topComp != null
                         && (topE == null || topComp.score + compCorrAdvantage > topE.score);
                 int tailDigits = activeTailDigits(topComp, input.length());
@@ -948,8 +1259,13 @@ public final class PinyinEngine {
                         if (max > 1 && !contains(result, topC.word)) result.add(topC);
                     } else if (topE != null && topE.score > topC.score + margin
                             && (!tailTruncCorr || topComp == null || topE.score > topComp.score + 4.2)) {
-                        result.add(topE);
-                        if (max > 1 && !contains(result, topC.word)) result.add(topC);
+                        if (shrinkEditCorr && topComp != null && topE.score <= topComp.score + 3.0) {
+                            result.add(topComp);
+                            if (max > 1 && !contains(result, topC.word)) result.add(topC);
+                        } else {
+                            result.add(topE);
+                            if (max > 1 && !contains(result, topC.word)) result.add(topC);
+                        }
                     } else {
                         result.add(topC);
                         if (max > 1 && topComp != null && topComp.score >= topC.score - 2.0
@@ -989,7 +1305,9 @@ public final class PinyinEngine {
                 for (Cand r : result) if (r.key.length() > input.length()) compPageAdded++;
                 for (Cand c : ranked(pool, max * 2)) {
                     if (result.size() >= max) break;
-                    if (c.events > 0 && result.size() < 48 && (corrAdded >= corrCap || c.score < corrFloor)) continue;
+                    if (c.events > 0 && result.size() < 48
+                            && (corrAdded >= corrCap || c.score < corrFloor
+                                    || (compTakesTop1 && isTrailingKeyTruncation(c, input, taps)))) continue;
                     if (!contains(result, c.word)) {
                         result.add(c);
                         if (c.events > 0) corrAdded++;
@@ -1076,9 +1394,29 @@ public final class PinyinEngine {
                 if (result.size() >= max) break;
                 if (!contains(result, u.word)) result.add(u);
             }
-            for (Cand c : ranked(pool, max)) {
+            int poolCap = (hasMixedComplete && input.length() == 4) ? Math.max(max * 3, 60) : max;
+            Map<String, Integer> pre2Cap = (hasMixedComplete && input.length() == 4)
+                    ? new HashMap<String, Integer>() : null;
+            for (Cand c : ranked(pool, poolCap)) {
                 if (result.size() >= max) break;
-                if (!contains(result, c.word)) result.add(c);
+                if (contains(result, c.word)) continue;
+                if (pre2Cap != null && c.segCount >= 2 && c.word.length() == 4 && c.events == 0) {
+                    String p2 = c.word.substring(0, 2);
+                    int packed = pre2Cap.containsKey(p2) ? pre2Cap.get(p2) : 0;
+                    int multi = packed & 0xFFFF;
+                    int ts = packed >>> 16;
+                    boolean attested = c.bigramHits >= c.segCount - 1;
+                    boolean trailingSingle = c.entry != null && c.entry.word.length() == 1;
+                    if (trailingSingle) {
+                        if ((!attested || c.maxSingleRun >= 2) && (ts >= 1 || multi + ts >= 2)) continue;
+                        ts++;
+                    } else {
+                        if (!attested && multi >= 2) continue;
+                        multi++;
+                    }
+                    pre2Cap.put(p2, (ts << 16) | multi);
+                }
+                result.add(c);
             }
             // Preserve at least the best literal interpretation even under a
             // heavily learned correction. Users must always be able to select it.
@@ -1110,42 +1448,49 @@ public final class PinyinEngine {
         boolean hasStrongExact = hasStrongExactWord(allowedExact);
         // Gate compact character 3-gram fluency strictly to genuine >=4-char multi-word
         // sentences so standalone exact idioms and 2-3 char compounds (e.g. 保安证/接热水/取快递)
-        // never regress.
+        // never regress. Skipped when mixedSentenceTable already applied exact beam-level CLM.
         boolean useCharLm = charTrigramLm != null && charTrigramLm.isLoaded()
                 && charTrigramWeight > 0.0 && !userPhrasePinned && breaks.isEmpty()
-                && !hasStrongExact && input.length() >= 10 && result.size() > 1
-                && result.get(0).segCount >= 2 && result.get(0).word.length() >= 4;
+                && !hasStrongExact && !mixedUsedBeamClm && result.size() > 1
+                && result.get(0).word.codePointCount(0, result.get(0).word.length()) >= 4
+                && ((input.length() >= 8 && (result.get(0).segCount >= 2 || hasComposedTopCandidates(result)))
+                    || hasMixedComplete);
+        boolean usePosLm = posLm != null && posLm.isLoaded()
+                && posLmWeight > 0.0 && !userPhrasePinned && breaks.isEmpty()
+                && !hasStrongExact && result.size() > 1
+                && result.get(0).word.codePointCount(0, result.get(0).word.length()) >= 4
+                && (hasMixedComplete || input.length() >= 8);
 
-        // Second-pass synchronous reranking (msime 4M C/ARM-NEON <= 16ms + compact CharTrigramLm):
+        // Second-pass synchronous reranking (msime 4M C/ARM-NEON <= 16ms + CharTrigramLm + PosLm):
         // Strictly gated to multi-word/long sentences or active chat context (>= 2 chars,
         // e.g. 降准 -> 降息) so standalone exact 2-3 char words and user-learned phrases never regress.
-        // Fused in a single pass with CharTrigramLm so neither model overwrites the other.
+        // Fused in a single pass with CharTrigramLm & PosLm so no model overwrites another.
         double[] nnAfter = null;
         if (neuralReranker != null && neuralReranker.isLoaded() && correctionEnabled
                 && !userPhrasePinned && breaks.isEmpty()
                 && result.size() > 1 && (input.length() >= 4 || (hasMixedComplete && input.length() >= 3))) {
             boolean hasCtx = contextText != null && contextText.length() >= 2;
             boolean hasExactWord = !exactEntries.isEmpty();
-            boolean longSentence = !result.isEmpty() && result.get(0).word.length() >= 4 && input.length() >= 10;
-            boolean lockedLongSentence = !locks.isEmpty() && !hasExactWord && input.length() >= 8;
-            boolean mixedJianpin = hasMixedComplete && (input.length() >= 3 || hasCtx);
-            // Without preceding chat context, single-word unigram frequencies in dict.bin are already
-            // corpus-calibrated (applying LM log P(w) again would double-count unigram frequency and
-            // override completion penalties); only invoke context-free LM on multi-word composed T9
-            // phrases (segCount >= 2, len >= 6) where cross-word semantic coherence matters.
+            int topChars = result.get(0).word.codePointCount(0, result.get(0).word.length());
+            boolean longSentence = topChars >= 4 && input.length() >= 10;
+            boolean lockedLongSentence = !locks.isEmpty() && !hasExactWord && input.length() >= 8 && topChars >= 3;
+            boolean mixedJianpin = hasMixedComplete && (topChars >= 4 || hasCtx);
+            // Without preceding chat context, 1-2 char exact words in dict.bin are already corpus-calibrated;
+            // invoke context-free neural reranking on >=3-char compounds/sentences (with gentler calibrated
+            // weight on 3-char compounds so the sharper 80k model rescues 从业证/扫码器 without flipping 保安证/关空调).
             boolean t9ComposedSentence = mode == Dict.MODE_T9 && locks.isEmpty() && input.length() >= 6
-                    && !hasStrongExact && !result.isEmpty()
-                    && result.get(0).word.codePointCount(0, result.get(0).word.length()) >= 4
-                    && hasComposedTopCandidates(result);
-            if (hasCtx || lockedLongSentence || mixedJianpin || t9ComposedSentence
-                    || (locks.isEmpty() && ((!hasExactWord && input.length() >= 6) || longSentence))) {
-                nnAfter = rerankTop(result, hasCtx, hasExactWord, input.length(), useCharLm);
+                    && !hasStrongExact
+                    && (topChars >= 4 || (topChars >= 3 && (!hasExactWord || input.length() >= 8 || hasComposedTopCandidates(result))));
+            boolean fullLongComposed = mode != Dict.MODE_T9 && locks.isEmpty()
+                    && ((!hasExactWord && topChars >= 3 && input.length() >= 6) || longSentence);
+            if (hasCtx || lockedLongSentence || mixedJianpin || t9ComposedSentence || fullLongComposed) {
+                nnAfter = rerankTop(result, hasCtx, hasExactWord, input.length(), mode, useCharLm, usePosLm, mixedUsedBeamClm);
             }
         }
-        // When AI reranking is off or timed out, still apply fast (< 0.2ms) CharTrigramLm
+        // When AI reranking is off or timed out, still apply fast (< 0.2ms) CharTrigramLm + PosLm
         // reranking on eligible >=4-char sentences without mutating Cand.score margins.
-        if (nnAfter == null && useCharLm) {
-            rerankWithCharLm(result, input.length());
+        if (nnAfter == null && (useCharLm || usePosLm)) {
+            rerankWithCharAndPosLm(result, input.length(), useCharLm, usePosLm);
         }
         Map<String, Double> nnByWord = null;
         if (nnAfter != null && nnAfter.length > 0) {
@@ -1155,8 +1500,8 @@ public final class PinyinEngine {
                 if (!Double.isNaN(nnAfter[i])) nnByWord.put(result.get(i).word, nnAfter[i]);
             }
         }
-        pruneIncoherentComposed(result, input.length(), nnAfter, hasStrongExact);
-        demoteAndPruneSeamOutliers(result, nnByWord, hasStrongExact);
+        pruneIncoherentComposed(result, input.length(), nnAfter, hasStrongExact, hasMixedComplete);
+        demoteAndPruneSeamOutliers(result, nnByWord, hasStrongExact, input.length(), hasMixedComplete);
         mergeImportedCandidates(result, input, mode, max, locks, breaks,
                 allowedExact, userPhrasePinned, hasMixedComplete);
         filterDeleted(result);
@@ -1325,10 +1670,20 @@ public final class PinyinEngine {
      * collocations, neural-LM-fluent spoken sentences, and clean 2-word literal compounds
      * (e.g. 红烧+鳜鱼, 红烧+桂鱼).
      */
-    private static void pruneIncoherentComposed(List<Cand> result, int inputLen, double[] nnScores,
-                                                boolean hasStrongExact) {
-        if (inputLen < 6 || result.size() <= 2) return;
+    private void pruneIncoherentComposed(List<Cand> result, int inputLen, double[] nnScores,
+                                         boolean hasStrongExact, boolean hasMixedComplete) {
+        if (result.size() <= 2) return;
         Cand best = result.get(0);
+        if (inputLen < 6 && best.word.length() < 4) return;
+        boolean hasClm = hasMixedComplete && charTrigramLm != null && charTrigramLm.isLoaded();
+        double bestClm = hasClm ? charTrigramLm.scorePerChar(best.word) : Double.NEGATIVE_INFINITY;
+        if (hasClm) {
+            int refLim = Math.min(3, result.size());
+            for (int r = 1; r < refLim; r++) {
+                double rc = charTrigramLm.scorePerChar(result.get(r).word);
+                if (rc > bestClm) bestClm = rc;
+            }
+        }
         // Compare composed (segCount >= 2, len >= 3) candidates ONLY against the best composed
         // candidate — never against a segCount == 1 atomic entry that avoids WORD_PENALTY
         // (-18.42), otherwise an obscure exact entry could distort composed score margins.
@@ -1356,6 +1711,7 @@ public final class PinyinEngine {
         List<Cand> kept = new ArrayList<Cand>(Math.min(result.size(), maxComposed + 6));
         Map<String, Integer> unattestedAnchorCount = new HashMap<String, Integer>();
         Map<String, Integer> unattestedLead1Count = new HashMap<String, Integer>();
+        Map<String, Integer> unattestedMixedPre2Count = new HashMap<String, Integer>();
         kept.add(best);
         int keptComposed = (best.segCount >= 2 && best.word.length() >= 3) ? 1 : 0;
         int keptUnattested = (keptComposed == 1 && best.bigramHits < best.segCount - 1) ? 1 : 0;
@@ -1364,6 +1720,11 @@ public final class PinyinEngine {
             if (anchor != null) unattestedAnchorCount.put(anchor, 1);
             String lead1 = leadOneChar(best);
             if (lead1 != null) unattestedLead1Count.put(lead1, 1);
+        }
+        if (keptUnattested == 1 && hasMixedComplete && inputLen == 4
+                && best.segCount == 2 && best.maxSingleRun == 0 && best.events == 0
+                && best.previous != null && best.previous.word.length() == 2) {
+            unattestedMixedPre2Count.put(best.previous.word, 1);
         }
         for (int i = 1; i < result.size(); i++) {
             Cand c = result.get(i);
@@ -1381,9 +1742,25 @@ public final class PinyinEngine {
             // since natural spoken Chinese sentences often chain 2-3 single-char function words
             // (e.g. 你+又+不+知道, 我+再+想想吧, 这+不+挺好的吗).
             boolean nnFluent = hasNn && nnScores[i] >= bestNn - 5.0;
-            boolean cleanTwoWordLiteral = (c.segCount == 2 && c.maxSingleRun == 0 && c.events == 0);
+            boolean clmFluent = hasClm && bestClm > -5.5 && c.events == 0 && c.word.length() >= 4
+                    && charTrigramLm.scorePerChar(c.word) >= bestClm - 1.15
+                    && worstSeamPmi(c) > -1.0;
+            boolean fluent = nnFluent || clmFluent;
+            boolean cleanTwoWordLiteral = (c.segCount == 2 && c.maxSingleRun == 0 && c.events == 0
+                    && (!hasMixedComplete || c.key.length() == inputLen));
+            boolean productiveThreeCompound = (c.events == 0 && c.segCount == 2 && c.word.length() == 3
+                    && c.previous != null && c.previous.entry != null && c.entry != null
+                    && ((c.previous.entry.word.length() == 2 && c.entry.word.length() == 1
+                            && NOMINAL_HEAD_SUFFIXES.indexOf(c.entry.word.charAt(0)) >= 0)
+                        || (c.previous.entry.word.length() == 1 && c.entry.word.length() == 2
+                            && (LEADING_DEGREE_ADVERBS.indexOf(c.previous.entry.word.charAt(0)) >= 0
+                                || LEADING_ACTION_VERBS.indexOf(c.previous.entry.word.charAt(0)) >= 0))));
 
-            int effectiveMax = (attested || nnFluent) ? Math.max(maxComposed, 10) : maxComposed;
+            boolean cleanMixedTwoWord = hasMixedComplete && c.events == 0
+                    && c.segCount == 2 && c.maxSingleRun == 0 && c.word.length() == 4;
+            int effectiveMax = cleanMixedTwoWord
+                    ? Math.max(maxComposed, 24)
+                    : ((attested || fluent) ? Math.max(maxComposed, hasMixedComplete ? 16 : 10) : maxComposed);
             if (keptComposed >= effectiveMax) continue;
 
             // 0. Strong exact dictionary word already covers the full input (e.g. 吃火锅, 买东西, 啥意思):
@@ -1435,10 +1812,10 @@ public final class PinyinEngine {
                 if (c.events > 0 && !hasNn && keptComposed >= 2) continue;
                 if (hasNn) {
                     double cutoff3 = c.events > 0 ? 3.2
-                            : ((modalSuffixCompound || degreeLeadCompound) ? 10.5
-                            : (nominalSuffixCompound ? 9.0
-                            : (verbLeadCompound ? 7.5
-                            : (literalPrefixCompound ? 6.5 : 4.2))));
+                            : ((modalSuffixCompound || degreeLeadCompound) ? 13.0
+                            : (nominalSuffixCompound ? 12.5
+                            : (verbLeadCompound ? 10.5
+                            : (literalPrefixCompound ? 7.5 : 4.2))));
                     if (nnScores[i] < bestNn - cutoff3) continue;
                 }
                 if (hasBigramComposed && bestComposedScore > Double.NEGATIVE_INFINITY) {
@@ -1464,16 +1841,36 @@ public final class PinyinEngine {
                 }
             }
 
+            // 1b. Prevent unattested or trailing-single same-prefix flooding in 4-letter jianpin
+            //     (e.g. 开发电话/开发的话/开发的好/开发的和 or 今天我啊/今天我爱 crowding out diverse
+            //     2+2 compounds like 客服电话 and 今天晚安, while preserving 1+1+2 pairs like 我想出发/我想吃饭).
+            if (hasMixedComplete && inputLen == 4
+                    && c.segCount >= 2 && c.word.length() == 4 && c.events == 0) {
+                String p2 = c.word.substring(0, 2);
+                int packed = unattestedMixedPre2Count.containsKey(p2) ? unattestedMixedPre2Count.get(p2) : 0;
+                int multi = packed & 0xFFFF;
+                int ts = packed >>> 16;
+                boolean trailingSingle = c.entry != null && c.entry.word.length() == 1;
+                if (trailingSingle) {
+                    if ((!attested || c.maxSingleRun >= 2) && (ts >= 1 || multi + ts >= 2)) continue;
+                    ts++;
+                } else {
+                    if (!attested && multi >= 2) continue;
+                    multi++;
+                }
+                unattestedMixedPre2Count.put(p2, (ts << 16) | multi);
+            }
+
             // 2. Severe single-char fragmentation salad (e.g. 准备+爱+和+测, 死+啊+情况, 沙+儿+倪匡)
-            if (!nnFluent && c.maxSingleRun >= 3 && bestComposedMaxSingle <= 1
+            if (!fluent && c.maxSingleRun >= 3 && bestComposedMaxSingle <= 1
                     && c.segCount >= bestComposedSegs + 2 && c.score < bestComposedScore - 4.5) {
                 continue;
             }
-            if (!nnFluent && c.maxSingleRun >= 2 && bestComposedMaxSingle == 0
+            if (!fluent && c.maxSingleRun >= 2 && bestComposedMaxSingle == 0
                     && c.segCount >= bestComposedSegs + 1 && c.score < bestComposedScore - 4.5) {
                 continue;
             }
-            if (!nnFluent && !attested && c.maxSingleRun >= 2 && c.segCount >= 3
+            if (!fluent && !attested && c.maxSingleRun >= 2 && c.segCount >= 3
                     && bestComposedScore > Double.NEGATIVE_INFINITY && c.score < bestComposedScore - 3.0) {
                 continue;
             }
@@ -1501,16 +1898,20 @@ public final class PinyinEngine {
             // 4. Cap unattested composed candidates (when neither bigram-attested nor NN-fluent).
             //    Allow slightly more room for literal (events == 0) 6..9 letter inputs without a
             //    strong exact match so productive 2+1 compounds (耳机壳/叫号器/测试部) survive.
-            int effectiveMaxUnattested = (!hasStrongExact && c.events == 0 && inputLen < 10)
-                    ? Math.max(maxUnattested, 5) : maxUnattested;
-            if (!attested && !nnFluent && keptUnattested >= effectiveMaxUnattested) {
+            int effectiveMaxUnattested = hasMixedComplete && c.events == 0 && c.maxSingleRun == 0
+                    ? Math.max(maxUnattested, 24)
+                    : ((!hasStrongExact && c.events == 0 && inputLen < 10)
+                            ? Math.max(maxUnattested, 5) : maxUnattested);
+            if (!attested && !fluent && keptUnattested >= effectiveMaxUnattested) {
                 continue;
             }
 
-            // 5. Engine score cliff against the best composed path
-            double scoreCutoff = cleanTwoWordLiteral ? 11.5 : ((attested || c.word.length() >= 4) ? 8.5 : 6.0);
+            // 5. Engine score cliff against the best composed path (wider range when beam-CLM is
+            //    included in Cand.score; never cliff-drop a CharLM-fluent spoken candidate or productive 2+1/1+2).
+            double scoreCutoff = (cleanTwoWordLiteral || productiveThreeCompound) ? 11.5
+                    : (hasClm && c.word.length() >= 4 ? 13.5 : ((attested || c.word.length() >= 4) ? 8.5 : 6.0));
             int cliffStart = (attested || c.word.length() >= 4) ? 3 : 2;
-            if (keptComposed >= cliffStart && bestComposedScore > Double.NEGATIVE_INFINITY
+            if (!clmFluent && keptComposed >= cliffStart && bestComposedScore > Double.NEGATIVE_INFINITY
                     && c.score < bestComposedScore - scoreCutoff) {
                 continue;
             }
@@ -1549,15 +1950,33 @@ public final class PinyinEngine {
      *   - Fully bigram-attested multi-word phrases (bigramHits >= segCount - 1)
      *   - Valid domain/brand 2-word compounds (only dropped under strong dual-model consensus)
      */
+    private double eosLogP(String word) {
+        if (charTrigramLm == null || !charTrigramLm.isLoaded() || word == null || word.isEmpty()) {
+            return 0.0;
+        }
+        int n = word.length();
+        int p1 = charTrigramLm.charId(word.charAt(n - 1));
+        int p2 = n >= 2 ? charTrigramLm.charId(word.charAt(n - 2)) : CharTrigramLm.BOS;
+        return charTrigramLm.stepLogP(p2, p1, CharTrigramLm.EOS);
+    }
+
     private void demoteAndPruneSeamOutliers(List<Cand> result, Map<String, Double> nnByWord,
-                                            boolean hasStrongExact) {
+                                            boolean hasStrongExact, int inputLen, boolean hasMixedComplete) {
         if (result.size() <= 2 || charTrigramLm == null || !charTrigramLm.isLoaded()) return;
         Cand top = result.get(0);
+        if (!hasMixedComplete && top.word.codePointCount(0, top.word.length()) <= 3) return;
         double bestClm = charTrigramLm.scorePerChar(top.word);
-        // Check top-2 for the cleanest reference CharLM score
-        if (result.size() > 1 && result.get(1).word.length() >= 2) {
-            double c1 = charTrigramLm.scorePerChar(result.get(1).word);
-            if (c1 > bestClm) bestClm = c1;
+        double bestEos = eosLogP(top.word);
+        // Check top-3 for the cleanest reference CharLM score & EOS completion score
+        int clmRefLim = Math.min(3, result.size());
+        for (int i = 1; i < clmRefLim; i++) {
+            String rw = result.get(i).word;
+            if (rw.length() >= 2) {
+                double ci = charTrigramLm.scorePerChar(rw);
+                if (ci > bestClm) bestClm = ci;
+                double ei = eosLogP(rw);
+                if (ei > bestEos) bestEos = ei;
+            }
         }
         double bestNn = Double.NEGATIVE_INFINITY;
         if (nnByWord != null && !nnByWord.isEmpty()) {
@@ -1574,9 +1993,23 @@ public final class PinyinEngine {
 
         for (int i = 1; i < result.size(); i++) {
             Cand c = result.get(i);
-            // Protect exact single-word entries, 1-char words, and user-learned phrases.
-            if (c.segCount < 2 || c.word.length() < 2
-                    || (userLexicon != null && userLexicon.count(c.word) > 0)) {
+            // Protect user-learned phrases and short 1-char entries.
+            if (c.word.length() < 2 || (userLexicon != null && userLexicon.count(c.word) > 0)) {
+                kept.add(c);
+                continue;
+            }
+            // Protect exact single-word entries; for 26-key jianpin collisions, allow demoting
+            // obscure rare >=4-char idioms (e.g. 据图刎首, 唯成分论) behind fluent everyday phrases.
+            if (c.segCount < 2) {
+                if (hasMixedComplete && c.events == 0 && c.key.length() > inputLen
+                        && c.word.length() >= 4 && c.entry != null && c.entry.freq < 200) {
+                    double clm1 = charTrigramLm.scorePerChar(c.word);
+                    if (clm1 < bestClm - 2.5 && clm1 < -5.5) {
+                        if (demoted == null) demoted = new ArrayList<>(4);
+                        demoted.add(c);
+                        continue;
+                    }
+                }
                 kept.add(c);
                 continue;
             }
@@ -1587,21 +2020,26 @@ public final class PinyinEngine {
             Double nnObj = nnByWord == null ? null : nnByWord.get(c.word);
             boolean hasNn = nnObj != null && bestNn > Double.NEGATIVE_INFINITY;
             double nnGap = hasNn ? (bestNn - nnObj) : 0.0;
-            boolean cleanTwoWord = (c.segCount == 2 && c.maxSingleRun == 0 && c.events == 0);
+            boolean cleanTwoWord = (c.segCount == 2 && c.maxSingleRun == 0 && c.events == 0
+                    && c.key.length() == inputLen);
 
             // Pairwise bigram hits (A->B and B->C) can still form a broken multi-word phrase
-            // (Markov-1 trap, e.g. 吃饭+了+那, 迟到+了+那, 卧室+是). Protect attested phrases unless
-            // BOTH 4M Neural LM and CharTrigramLm strongly reject the full phrase, or CharTrigramLm
-            // flags a severe seam breakdown when AI reranking did not run.
+            // (Markov-1 trap, e.g. 吃饭+了+那, 迟到+了+那, 卧室+是). Because the 4M neural LM has no
+            // explicit <EOS> token, also check CharTrigramLm's <EOS> log-probability to catch
+            // truncated dangling clauses (e.g. 迟到了那: eosLogP=-4.80 vs 吃饭了吗: eosLogP=0.00).
             if (attested) {
-                boolean markovBroken = (hasNn && nnGap > 6.2 && clm < bestClm - 1.0 && clm < -4.0)
+                double cEos = eosLogP(c.word);
+                boolean eosTruncated = c.segCount >= 3 && clm < bestClm - 1.0 && clm < -4.0
+                        && cEos < -3.3 && (bestEos - cEos) > 3.2;
+                boolean markovBroken = eosTruncated
+                        || (hasNn && nnGap > 6.2 && clm < bestClm - 1.0 && clm < -4.0)
                         || (!hasNn && bestClm >= -3.2 && clm < bestClm - 2.4 && clm < -5.1);
                 if (!markovBroken) {
                     kept.add(c);
                     continue;
                 }
-                // Drop extreme Markov-1 broken phrases; demote moderate ones behind coherent candidates
-                if (hasNn && nnGap > 7.5 && clm < bestClm - 1.0 && clm < -4.0) {
+                // Drop extreme Markov-1 broken or EOS-truncated phrases; demote moderate ones
+                if (eosTruncated || (hasNn && nnGap > 7.5 && clm < bestClm - 1.0 && clm < -4.0)) {
                     continue;
                 }
                 if (demoted == null) demoted = new ArrayList<>(4);
@@ -1765,15 +2203,79 @@ public final class PinyinEngine {
         return deltas;
     }
 
-    private void rerankWithCharLm(List<Cand> result, int inputLen) {
+    private double[] computePosLmDeltas(List<Cand> result, int k, int inputLen) {
+        double[] raw = new double[k];
+        double[] clash = new double[k];
+        boolean[] active = new boolean[k];
+        double sum = 0.0;
+        double segSum = 0.0;
+        int valid = 0;
+        String[] segWords = new String[16];
+        int[] segTags = new int[16];
+        for (int i = 0; i < k; i++) {
+            Cand c = result.get(i);
+            int cLen = c.word.codePointCount(0, c.word.length());
+            if (c.segCount >= 2 && c.segCount <= 16 && cLen >= 4 && c.key.length() >= inputLen && c.events == 0) {
+                int sCount = 0;
+                Cand cur = c;
+                while (cur != null && cur.entry != null && sCount < 16) {
+                    segWords[sCount++] = cur.entry.word;
+                    cur = cur.previous;
+                }
+                if (sCount < 2) continue;
+                // Reverse into left-to-right order
+                for (int a = 0, b = sCount - 1; a < b; a++, b--) {
+                    String tmp = segWords[a]; segWords[a] = segWords[b]; segWords[b] = tmp;
+                }
+                for (int j = 0; j < sCount; j++) {
+                    segTags[j] = posLm.tagOf(segWords[j]);
+                }
+                raw[i] = posLm.scoreTagsPerStep(segTags, sCount);
+                // Detect unattested T+T time clashes (e.g. 今晚+去年, 明天+去年) while protecting
+                // bigram-attested day+part-of-day pairs (今天+晚上, 明天+早上).
+                double cPen = 0.0;
+                for (int j = 1; j < sCount; j++) {
+                    if (segTags[j - 1] == 5 && segTags[j] == 5
+                            && !hasExplicitTransition(segWords[j - 1], segWords[j])) {
+                        cPen -= 3.50;
+                    }
+                }
+                clash[i] = cPen;
+                active[i] = true;
+                sum += raw[i];
+                segSum += sCount;
+                valid++;
+            }
+        }
+        double[] deltas = new double[k];
+        if (valid <= 1) return deltas;
+        double mean = sum / valid;
+        double refSegs = Math.min(4.0, Math.max(2.0, segSum / valid));
+        for (int i = 0; i < k; i++) {
+            if (active[i]) {
+                double d = (raw[i] - mean) * refSegs;
+                if (d > 0.0) d *= 0.25; // Asymmetric grammar filter: penalize bad syntax without overriding valid lexical choices
+                if (d < -2.5) d = -2.5;
+                else if (d > 0.6) d = 0.6;
+                deltas[i] = d + clash[i];
+            }
+        }
+        return deltas;
+    }
+
+    private void rerankWithCharAndPosLm(List<Cand> result, int inputLen, boolean useCharLm, boolean usePosLm) {
         int k = Math.min(24, result.size());
         if (k <= 1) return;
-        double[] clmDelta = computeCharLmDeltas(result, k, inputLen);
+        double[] clmDelta = useCharLm ? computeCharLmDeltas(result, k, inputLen) : null;
+        double[] posDelta = usePosLm ? computePosLmDeltas(result, k, inputLen) : null;
         final double[] fused = new double[k];
         Integer[] order = new Integer[k];
         for (int i = 0; i < k; i++) {
             order[i] = i;
-            fused[i] = result.get(i).score + charTrigramWeight * clmDelta[i];
+            double s = result.get(i).score;
+            if (clmDelta != null) s += charTrigramWeight * clmDelta[i];
+            if (posDelta != null) s += posLmWeight * posDelta[i];
+            fused[i] = s;
         }
         Arrays.sort(order, new java.util.Comparator<Integer>() {
             @Override public int compare(Integer a, Integer b) {
@@ -1787,7 +2289,7 @@ public final class PinyinEngine {
     }
 
     private double[] rerankTop(List<Cand> result, boolean hasCtx, boolean hasExactWord,
-                               int inputLen, boolean useCharLm) {
+                               int inputLen, int mode, boolean useCharLm, boolean usePosLm, boolean mixedUsedBeamClm) {
         int topK = (!hasExactWord && inputLen <= 12) ? 24
                 : ((hasCtx && inputLen <= 10) ? RERANK_CTX_TOP_K : RERANK_TOP_K);
         int k = Math.min(topK, result.size());
@@ -1796,9 +2298,10 @@ public final class PinyinEngine {
         String ctx = hasCtx ? contextText : "";
         long t0 = System.nanoTime();
         double[] nn = neuralReranker.scoreBatch(ctx, words, RERANK_BUDGET_MS);
-        if (nn == null) return null; // timed out -> caller falls back to CharTrigramLm or base order
+        if (nn == null) return null; // timed out -> caller falls back to CharTrigramLm/PosLm or base order
 
         double[] clmDelta = useCharLm ? computeCharLmDeltas(result, k, inputLen) : null;
+        double[] posDelta = usePosLm ? computePosLmDeltas(result, k, inputLen) : null;
 
         // In context mode, also evaluate prior P(w) within the remaining frame budget so
         // PMI = log P(w|ctx) - log P(w) measures genuine contextual fit without double-
@@ -1840,6 +2343,39 @@ public final class PinyinEngine {
             if (pValid > 0) priorMeanPerChar /= pValid;
         }
 
+        boolean t9CompletionMix = !hasCtx && mode == Dict.MODE_T9
+                && result.get(0).events == 0 && result.get(0).key.length() > inputLen;
+        double[] eosVals = null;
+        double meanEos = 0.0;
+        // Compensate for 4M NeuralReranker having no <EOS> token: on context-free T9/long-sentence
+        // reranking (including T9 mixed completions where a truncated typo like 周末我 can otherwise
+        // get a spurious +4 nats prefix boost over 周末愉快), gently prefer complete phrases over
+        // dangling incomplete prefixes.
+        if (!hasCtx && !mixedUsedBeamClm && charTrigramLm != null && charTrigramLm.isLoaded()
+                && (t9CompletionMix || (!useCharLm && (mode == Dict.MODE_T9 || charLens[0] >= 4)))) {
+            eosVals = new double[k];
+            for (int i = 0; i < k; i++) {
+                eosVals[i] = eosLogP(words.get(i));
+                meanEos += eosVals[i];
+            }
+            meanEos /= k;
+        }
+
+        double bestNnPerChar = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < k; i++) {
+            if (!Double.isNaN(nn[i])) {
+                double pc = nn[i] / charLens[i];
+                if (pc > bestNnPerChar) bestNnPerChar = pc;
+            }
+        }
+        boolean hasExactLenCand = false;
+        for (int i = 0; i < k; i++) {
+            Cand ci = result.get(i);
+            if (ci.events == 0 && ci.key.length() == inputLen) {
+                hasExactLenCand = true;
+                break;
+            }
+        }
         final double[] fused = new double[k];
         Integer[] order = new Integer[k];
         double topExactFused = Double.NEGATIVE_INFINITY;
@@ -1857,26 +2393,68 @@ public final class PinyinEngine {
                     // while still adding contextual PMI lift, preventing PMI subtraction from boosting
                     // incoherent composed homophones whenever chat context is present.
                     double pmi = Math.max(-6.0, Math.min(6.0, nn[i] - nnPrior[i]));
-                    double nnWeight = (!hasExactWord && inputLen >= 10) ? 1.05 : RERANK_NN_WEIGHT;
+                    double nnWeight = (!hasExactWord && charLens[0] >= 5) ? 0.85
+                            : (charLens[0] <= 3 ? 0.25 : RERANK_NN_WEIGHT);
                     s = c.score + nnWeight * priorDelta + 0.55 * pmi;
                 } else {
-                    double pmi = Math.max(-8.0, Math.min(8.0, nn[i] - nnPrior[i]));
-                    double delta = Math.max(-10.0, Math.min(10.0,
-                            (nn[i] / charLens[i] - meanPerChar) * refLen));
-                    s = c.score + RERANK_PMI_WEIGHT * pmi + RERANK_CTX_DELTA_WEIGHT * delta
-                            + 0.25 * priorDelta;
+                    // Bayes' rule for single-word candidates: c.score already carries calibrated
+                    // dict.bin log-frequency, so apply pure contextual PMI without double-penalizing
+                    // rarer domain nouns (e.g. 红烧->桂鱼/鳜鱼, 降准->降息). Cap negative PMI at -2.5
+                    // so rare-character sparsity in the 4M model does not crush valid domain words.
+                    double pmi = Math.max(-2.5, Math.min(8.0, nn[i] - nnPrior[i]));
+                    s = c.score + RERANK_PMI_WEIGHT * pmi;
                 }
             } else {
                 // Length-normalized per-character fluency eliminates the ~-4.2 nats/char sum bias
                 // against longer completions/phrases while remaining bit-identical when all
                 // candidates share the same character length.
+                int topLen = charLens[0];
+                double deltaCap = mixedUsedBeamClm ? 6.0 : (topLen <= 3 ? 10.0 : 12.0);
                 double delta = Double.isNaN(nn[i]) ? -6.0
-                        : Math.max(-12.0, Math.min(12.0, (nn[i] / charLens[i] - meanPerChar) * refLen));
-                double nnWeight = (!hasExactWord && inputLen >= 10) ? 1.05 : RERANK_NN_WEIGHT;
+                        : Math.max(-deltaCap, Math.min(deltaCap, (nn[i] / charLens[i] - meanPerChar) * refLen));
+                // When exact full-length parses exist on long T9 compounds (e.g. 公安证/会计证, >=10 digits),
+                // cap positive NN lift on longer unfinished trailing completions (e.g. 公安政务/会计政策)
+                // so untyped-key completions cannot erase their penalty and crowd out exact parses.
+                if (hasExactLenCand && inputLen >= 10 && !mixedUsedBeamClm && c.key.length() > inputLen && delta > 1.5) {
+                    delta = 1.5;
+                }
+                double nnWeight = mixedUsedBeamClm
+                        ? (topLen <= 3 ? 0.18 : RERANK_MIXED_CLM_NN_WEIGHT)
+                        : ((t9CompletionMix && useCharLm) ? RERANK_MIXED_CLM_NN_WEIGHT
+                                : (hasExactWord ? 0.18
+                                        : (topLen <= 3 ? RERANK_SHORT3_NN_WEIGHT
+                                                : (topLen >= 5 ? 0.90 : RERANK_NN_WEIGHT))));
                 s = c.score + nnWeight * delta;
+                if (mixedUsedBeamClm && !Double.isNaN(nn[i]) && bestNnPerChar > Double.NEGATIVE_INFINITY) {
+                    double gapFromBest = (bestNnPerChar - nn[i] / charLens[i]) * refLen;
+                    if (gapFromBest > 2.8) {
+                        // Asymmetric neural outlier penalty: demotes beam-CLM false positives
+                        // strongly rejected by the 80k neural LM (e.g. 克服的话/克服对话 vs 客服电话)
+                        // without disturbing close pairs (e.g. 怎么收费 vs 这么舒服, gap=1.56).
+                        s -= 0.70 * (gapFromBest - 2.8);
+                    }
+                }
+                if (t9CompletionMix && c.events > 0) {
+                    // When a zero-edit T9 completion already leads #1 (user is mid-phrase, e.g.
+                    // dajiah->大家伙/大家好, zhoumoyk->周末研究/周末愉快), keep typo guesses behind
+                    // fluent zero-edit completions instead of crowding top-3.
+                    s -= 1.8;
+                }
+                if (eosVals != null) {
+                    double eosScale = (t9CompletionMix && useCharLm) ? 0.55
+                            : ((mode == Dict.MODE_T9) ? 0.85 : 0.50);
+                    double eosCap = (mode == Dict.MODE_T9) ? 2.6 : 2.0;
+                    double eosAdj = Math.max(-eosCap, Math.min(eosCap, eosScale * (eosVals[i] - meanEos)));
+                    if (c.events == 0 || eosAdj < 0.0) {
+                        s += eosAdj;
+                    }
+                }
             }
             if (clmDelta != null) {
                 s += charTrigramWeight * clmDelta[i];
+            }
+            if (posDelta != null) {
+                s += posLmWeight * posDelta[i];
             }
             fused[i] = s;
             if (c.events == 0 && s > topCleanFused) topCleanFused = s;

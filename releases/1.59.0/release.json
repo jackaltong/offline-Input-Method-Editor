@@ -1,0 +1,20 @@
+{
+  "version": "1.59.0",
+  "versionCode": 99,
+  "package": "com.minime.ime",
+  "minSdk": 21,
+  "targetSdk": 34,
+  "apk": "MiniIME-1.59.0.apk",
+  "sizeBytes": 13061381,
+  "sha256": "04a310b80a32b21e0978c8c4ca80571c7ba0fcb8e7b9704502eb4f90393ca8ce",
+  "releasedAt": "2026-12-20",
+  "signingCertSha256": "a6acb53cecc08fb30b2e64bfb1c85148d6a552724bdcd3968952b28d336c24b0",
+  "notes": "CHANGELOG.md",
+  "highlights": [
+    "词库碎片净化：压低非独立成词碎片权重并重建词库，避免碎片组合抢占常用短句前排",
+    "新增 18 类中文词性 3-gram 语法过滤模型（poslm.bin，压缩后 117 KB），识别并抑制时间/词性冲突的不合逻辑组合",
+    "26 键长简拼与简全混拼升级 Beam-CLM 解码，提升口语长句（如 jwqncf -> 今晚请你吃饭/今晚去哪吃饭）命中率并将盲测 p95 延迟控制在 10 ms 左右",
+    "升级 80k 步净室训练 4M INT8 重排模型并完成按字长分层权重、条件 PMI 与句尾完整度（EOS）校准，APK 正式包体积较 1.58.x 净瘦身约 1.18 MB（13.06 MB）",
+    "保持 16 KB 页对齐、MENC-Seal v2 原生封装与零网络权限（仅 USE_BIOMETRIC），全部 31 套 ARM64 NEON 自动化测试 100% 通过"
+  ]
+}

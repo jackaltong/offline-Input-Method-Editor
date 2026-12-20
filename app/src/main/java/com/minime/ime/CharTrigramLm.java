@@ -23,9 +23,9 @@ import java.util.Arrays;
  */
 public final class CharTrigramLm {
 
-    private static final int BOS = 0;
-    private static final int EOS = 1;
-    private static final int UNK = 2;
+    public static final int BOS = 0;
+    public static final int EOS = 1;
+    public static final int UNK = 2;
 
     private int vocabSize;
     private int biCount;
@@ -33,6 +33,7 @@ public final class CharTrigramLm {
     private int triCount;
     private float invScale;
     private short[] charToId = new short[0];
+    private char[] idToChar = new char[0];
     private float[] uniLogP = new float[0];
     private int[] biRowOff = new int[0];
     private short[] biNext = new short[0];
@@ -92,9 +93,12 @@ public final class CharTrigramLm {
         din.close();
 
         short[] c2id = new short[65536];
+        char[] id2c = new char[v];
         Arrays.fill(c2id, (short) UNK);
         for (int i = 3; i < v; i++) {
-            c2id[vocabU16[i] & 0xFFFF] = (short) i;
+            int code = vocabU16[i] & 0xFFFF;
+            c2id[code] = (short) i;
+            id2c[i] = (char) code;
         }
 
         this.vocabSize = v;
@@ -103,6 +107,7 @@ public final class CharTrigramLm {
         this.triCount = nTri;
         this.invScale = -1.0f / scale;
         this.charToId = c2id;
+        this.idToChar = id2c;
         this.uniLogP = uLogP;
         this.biRowOff = bRow;
         this.biNext = bNext;
@@ -175,7 +180,105 @@ public final class CharTrigramLm {
         return stepLogP(a, b, c);
     }
 
-    private double stepLogP(int a, int b, int c) {
+    /** Maps a BMP character to its internal vocabulary ID ({@link #UNK} if OOV). Zero allocations. */
+    public int charId(char ch) {
+        return loaded ? (charToId[ch] & 0xFFFF) : UNK;
+    }
+
+    /** Maps an internal vocabulary ID ({@code 3 <= id < vocabSize}) back to its BMP character, or 0. */
+    public char idToChar(int id) {
+        return (loaded && id >= 3 && id < vocabSize) ? idToChar[id] : 0;
+    }
+
+    /**
+     * Incremental Stupid-Backoff log-probability for appending {@code word} immediately
+     * after character IDs {@code (prev2Id, prev1Id)}, optionally including the trailing
+     * {@code EOS} transition. Summed across segments of a DP path, this equals
+     * {@link #scoreTotal(String, boolean)} bit-for-bit with zero heap allocations.
+     */
+    public double scoreSegment(int prev2Id, int prev1Id, String word, boolean includeEos) {
+        if (!loaded || word == null || word.isEmpty()) return 0.0;
+        int a = prev2Id;
+        int b = prev1Id;
+        double sum = 0.0;
+        int len = word.length();
+        for (int i = 0; i < len; i++) {
+            int c = charToId[word.charAt(i)] & 0xFFFF;
+            sum += stepLogP(a, b, c);
+            a = b;
+            b = c;
+        }
+        if (includeEos) {
+            sum += stepLogP(a, b, EOS);
+        }
+        return sum;
+    }
+
+    /**
+     * Seam PMI for starting the next word with {@code firstChar} right after
+     * {@code (prev2Id, prev1Id)}. Zero allocations.
+     */
+    public double seamPmiAt(int prev2Id, int prev1Id, char firstChar) {
+        if (!loaded) return 0.0;
+        int c = charToId[firstChar] & 0xFFFF;
+        return stepLogP(prev2Id, prev1Id, c) - uniLogP[c];
+    }
+
+    /**
+     * Collects up to {@code maxOut} highest-probability next characters given
+     * {@code (prev2Id, prev1Id)} whose precomputed initial bitmask matches {@code initBit}.
+     * Scans only the compact CSR trigram and bigram rows of the current context with zero allocations.
+     */
+    public int topMatchingNextChars(int prev2Id, int prev1Id, int[] vocabInitMask, int initBit,
+                                    char[] outChars, double[] scratchScores, int maxOut) {
+        if (!loaded || vocabInitMask == null || maxOut <= 0 || initBit == 0) return 0;
+        int count = 0;
+        int ctxKey = (prev2Id << 12) | prev1Id;
+        int ctxIdx = binarySearchInt(triCtxKeys, ctxKey);
+        if (ctxIdx >= 0) {
+            int lo = triRowOff[ctxIdx];
+            int hi = triRowOff[ctxIdx + 1];
+            for (int e = lo; e < hi; e++) {
+                int id = triNext[e] & 0xFFFF;
+                if (id < 3 || id >= vocabInitMask.length || (vocabInitMask[id] & initBit) == 0) continue;
+                double lp = (triQuant[e] & 0xFF) * (double) invScale;
+                count = insertTopChar(idToChar[id], lp, outChars, scratchScores, count, maxOut);
+            }
+        }
+        if (prev1Id >= 0 && prev1Id < vocabSize) {
+            int lo = biRowOff[prev1Id];
+            int hi = biRowOff[prev1Id + 1];
+            for (int e = lo; e < hi; e++) {
+                int id = biNext[e] & 0xFFFF;
+                if (id < 3 || id >= vocabInitMask.length || (vocabInitMask[id] & initBit) == 0) continue;
+                char ch = idToChar[id];
+                boolean dup = false;
+                for (int k = 0; k < count; k++) {
+                    if (outChars[k] == ch) { dup = true; break; }
+                }
+                if (dup) continue;
+                double lp = (biQuant[e] & 0xFF) * (double) invScale;
+                count = insertTopChar(ch, lp, outChars, scratchScores, count, maxOut);
+            }
+        }
+        return count;
+    }
+
+    private static int insertTopChar(char ch, double score, char[] outChars, double[] outScores,
+                                     int count, int maxOut) {
+        if (count == maxOut && score <= outScores[count - 1]) return count;
+        int pos = count < maxOut ? count++ : maxOut - 1;
+        while (pos > 0 && score > outScores[pos - 1]) {
+            outChars[pos] = outChars[pos - 1];
+            outScores[pos] = outScores[pos - 1];
+            pos--;
+        }
+        outChars[pos] = ch;
+        outScores[pos] = score;
+        return count;
+    }
+
+    public double stepLogP(int a, int b, int c) {
         int ctxKey = (a << 12) | b;
         int ctxIdx = binarySearchInt(triCtxKeys, ctxKey);
         if (ctxIdx >= 0) {

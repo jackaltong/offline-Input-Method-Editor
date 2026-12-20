@@ -53,6 +53,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
     private final Dict dict = new Dict();
     private final BigramLm bigramLm = new BigramLm();
     private final CharTrigramLm charTrigramLm = new CharTrigramLm();
+    private final PosLm posLm = new PosLm();
     private final NeuralReranker neuralReranker = new NeuralReranker();
     private final CompletionLexicon englishLexicon = new CompletionLexicon();
     private final CompletionLexicon mixedLexicon = new CompletionLexicon();
@@ -227,6 +228,15 @@ public final class ImeService extends InputMethodService implements KeyboardView
                             + " trigrams in " + (System.currentTimeMillis() - tc) + " ms");
                 } catch (Exception e) {
                     android.util.Log.w(TAG, "charlm load failed", e);
+                }
+                try (InputStream in = AssetCodec.open(ImeService.this, AppStrings.ASSET_POS_LM)) {
+                    long tp = System.currentTimeMillis();
+                    posLm.load(in);
+                    engine.setPosLm(posLm);
+                    android.util.Log.i(TAG, "poslm loaded: " + posLm.lexiconSize()
+                            + " words in " + (System.currentTimeMillis() - tp) + " ms");
+                } catch (Exception e) {
+                    android.util.Log.w(TAG, "poslm load failed", e);
                 }
                 if (aiRerankEnabled) {
                     loadNeuralReranker();

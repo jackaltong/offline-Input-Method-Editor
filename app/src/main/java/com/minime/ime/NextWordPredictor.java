@@ -207,15 +207,19 @@ public final class NextWordPredictor {
             double[] nn = neuralReranker.scoreBatch(nnCtx, top, RERANK_BUDGET_MS);
             if (nn != null) {
                 // When earlier sentence context precedes the matched trigger (e.g. "一天没吃饭了我真的"
-                // or "对不起我真的"), compute PMI = log P(w | fullCtx) - log P(w | "") against the
-                // unconditioned prior so context-specific continuations outrank generic fillers.
-                // Skip PMI when the trigger itself already covers the whole context (no extra prefix).
+                // or "对不起我真的"), compute Conditional PMI = log P(w | fullCtx) - log P(w | trigger)
+                // against the matched trigger itself (instead of empty "") so trigger-local clichés
+                // (e.g. "我真的" -> "很喜欢/很开心") cancel out and only the earlier sentence semantics
+                // lift context-specific continuations ("饿了", "错了", "不是故意的").
                 double[] nnPrior = null;
                 boolean hasExtraPrefix = ctx.length() >= 5 && ctx.length() >= matchedTriggerLen + 2;
                 if (hasExtraPrefix && !afterComma) {
                     long elapsedMs = (System.nanoTime() - tStart) / 1_000_000L;
                     long remMs = Math.max(4L, RERANK_BUDGET_MS - elapsedMs);
-                    nnPrior = neuralReranker.scoreBatch("", top, remMs);
+                    String priorCtx = (matchedTriggerLen > 0 && matchedTriggerLen < ctx.length())
+                            ? ctx.substring(ctx.length() - matchedTriggerLen)
+                            : "";
+                    nnPrior = neuralReranker.scoreBatch(priorCtx, top, remMs);
                 }
 
                 double[] norm = new double[k];
@@ -236,6 +240,7 @@ public final class NextWordPredictor {
                     mean /= valid;
                     final double[] fused = new double[k];
                     Integer[] order = new Integer[k];
+                    double deltaWeight = 0.16;
                     for (int i = 0; i < k; i++) {
                         order[i] = i;
                         double delta = Double.isNaN(norm[i]) ? -1.5
@@ -243,9 +248,9 @@ public final class NextWordPredictor {
                         double pmiBoost = 0.0;
                         if (nnPrior != null && !Double.isNaN(nn[i]) && !Double.isNaN(nnPrior[i])) {
                             double pmi = (nn[i] - nnPrior[i]) / Math.pow(Math.max(1, top.get(i).length()), 0.55);
-                            pmiBoost = 0.45 * Math.max(-5.0, Math.min(5.0, pmi));
+                            pmiBoost = 0.90 * Math.max(-5.0, Math.min(5.0, pmi));
                         }
-                        fused[i] = priors.get(top.get(i)) + 0.30 * delta + pmiBoost;
+                        fused[i] = priors.get(top.get(i)) + deltaWeight * delta + pmiBoost;
                     }
                     Arrays.sort(order, new Comparator<Integer>() {
                         @Override public int compare(Integer a, Integer b) {

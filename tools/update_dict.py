@@ -264,6 +264,23 @@ BROKEN_FRAGMENT_WORDS = frozenset({
     "量较", "越高", "较多",
 })
 
+# Systematic compositional fragment purification (v1.59.0):
+# Caps uncalibrated 3-char sliding-window web fragments (e.g. 能充分, 会丧失, 地看向, 公司将,
+# 可以将, 小编将, 让用户, 须提供) that are absent from wordfreq/fineweb-wordfreq-multi and
+# curated lists, preventing non-lexical fragments from hijacking 26-key jianpin and T9 buckets.
+COMPOSITIONAL_LEAD_CHARS = frozenset("会能应须将把被让给向从对已曾正才就也都又还再却但而或及与并地得的家了着过")
+COMPOSITIONAL_TRAIL_CHARS = frozenset("将向把被与及或但而以之为皆")
+COMPOSITIONAL_TRAIL_SAFE_2 = frozenset({
+    "方向", "走向", "导向", "意向", "动向", "倾向", "取向", "流向", "风向", "去向", "志向", "航向", "靶向",
+    "作为", "成为", "认为", "因为", "以为", "行为", "人为", "无为", "修为", "大为", "所为",
+    "可以", "所以", "加以", "得以", "予以", "足以", "难以", "借以", "总之", "反之", "言之", "次之",
+    "加之", "兼之", "随之", "继之", "参与", "给予", "赋予", "授予", "赠与", "施与", "相与",
+    "普及", "涉及", "波及", "触及", "提及", "顾及", "危及", "累及", "祸及", "追及", "谈及",
+    "论及", "兼及", "念及", "思及", "计及", "问及", "言及", "惠及", "泽及", "不及", "无及", "有及",
+})
+COMPOSITIONAL_LEAD_SAFE_2 = frozenset({"运算", "逻辑", "关系", "条件", "结果", "目的", "原因", "一处"})
+COMPOSITIONAL_SAFE_PREFIXES = ("地方", "家庭", "家用", "家电", "家具", "家人", "家园", "家长", "家乡", "家装")
+
 # Archaic /训诂 / vulgar single-char secondary readings that accidentally inherited primary freq.
 ARCHAIC_POLYPHONIC_CAPS = {
     ("圣", "ku"): 8,
@@ -382,6 +399,15 @@ def apply_systemic_cleanup(records, frequencies):
                 records[word, key] = min(freq, 240)
             elif len(word) == 2:
                 records[word, key] = min(freq, 26)
+            elif (len(word) == 3 and word[2] in COMPOSITIONAL_TRAIL_CHARS
+                  and frequencies.get(word[:2], 0) >= 600
+                  and word[1:] not in COMPOSITIONAL_TRAIL_SAFE_2):
+                records[word, key] = min(freq, 6)
+            elif (len(word) == 3 and word[0] in COMPOSITIONAL_LEAD_CHARS
+                  and frequencies.get(word[1:], 0) >= 800
+                  and word[1:] not in COMPOSITIONAL_LEAD_SAFE_2
+                  and not word.startswith(COMPOSITIONAL_SAFE_PREFIXES)):
+                records[word, key] = min(freq, 10)
             else:
                 records[word, key] = min(freq, 140)
 

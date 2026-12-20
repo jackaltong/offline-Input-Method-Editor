@@ -98,6 +98,8 @@ public final class AssetProtectionTest {
         Class<?> appStrings = Class.forName("com.minime.ime.AppStrings");
         check("AppStrings dict", "dict.bin".equals(readField(appStrings, "ASSET_DICT")));
         check("AppStrings bigram", "bigram.bgq".equals(readField(appStrings, "ASSET_BIGRAM")));
+        check("AppStrings charlm", "charlm.bin".equals(readField(appStrings, "ASSET_CHAR_LM")));
+        check("AppStrings poslm", "poslm.bin".equals(readField(appStrings, "ASSET_POS_LM")));
         check("AppStrings reranker", "reranker-4m.safetensors".equals(readField(appStrings, "ASSET_RERANKER")));
         check("AppStrings english", "english.tsv".equals(readField(appStrings, "ASSET_ENGLISH")));
         check("AppStrings mixed", "mixed.tsv".equals(readField(appStrings, "ASSET_MIXED")));
@@ -133,7 +135,7 @@ public final class AssetProtectionTest {
 
         // 4. Open-licensed assets MUST be strictly plaintext (NO MENC/MNB shell, CC BY-SA compliant)
         String[] openAssets = {
-                "dict.bin", "bigram.bgq", "charlm.bin", "reranker-4m.safetensors",
+                "dict.bin", "bigram.bgq", "charlm.bin", "poslm.bin", "reranker-4m.safetensors",
                 "next_phrases.tsv", "english.tsv", "stocks.tsv"
         };
         String manifestJson = new String(

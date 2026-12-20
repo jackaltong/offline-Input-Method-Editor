@@ -1,8 +1,10 @@
 import com.minime.ime.BigramLm;
+import com.minime.ime.CharTrigramLm;
 import com.minime.ime.CompletionLexicon;
 import com.minime.ime.Dict;
 import com.minime.ime.NeuralReranker;
 import com.minime.ime.PinyinEngine;
+import com.minime.ime.PosLm;
 import com.minime.ime.UserLexicon;
 
 import java.io.FileInputStream;
@@ -64,6 +66,22 @@ public final class JianpinMixedTest {
         engine.setBigramLm(bigram);
         engine.setNeuralReranker(reranker);
         engine.setUserLexicon(userLex);
+        boolean hasCharLm = false;
+        if (args.length >= 5) {
+            CharTrigramLm charLm = new CharTrigramLm();
+            try (FileInputStream in = new FileInputStream(args[4])) {
+                charLm.load(in);
+            }
+            engine.setCharTrigramLm(charLm);
+            hasCharLm = true;
+        }
+        if (args.length >= 6) {
+            PosLm posLm = new PosLm();
+            try (FileInputStream in = new FileInputStream(args[5])) {
+                posLm.load(in);
+            }
+            engine.setPosLm(posLm);
+        }
 
         System.out.println("== 1. Pure Jianpin ==");
         checkRank(engine, "sm", "什么", 1);
@@ -239,8 +257,42 @@ public final class JianpinMixedTest {
             }
         }
 
+        if (hasCharLm) {
+            System.out.println("== 11. Long Pure-Jianpin Spoken Sentences ==");
+            checkRank(engine, "jwqncf", "今晚请你吃饭", 1);
+            checkRank(engine, "jwqncf", "今晚去哪吃饭", 6);
+            List<String> jwTop8 = engine.candidates("jwqncf", 8, Dict.MODE_FULL);
+            check("jwqncf excludes rare 3+3 salads",
+                    !jwTop8.contains("焦文期能充分") && !jwTop8.contains("界外球能充分")
+                            && !jwTop8.contains("截尾犬能充分") && !jwTop8.contains("健慰器能充分"),
+                    "top8=" + jwTop8);
+            checkRank(engine, "jtqncf", "今天请你吃饭", 1);
+            checkRank(engine, "jtqncf", "今天去哪吃饭", 5);
+            checkRank(engine, "mtqncf", "明天请你吃饭", 1);
+            checkRank(engine, "mtqncf", "明天去哪吃饭", 5);
+            checkRank(engine, "wmqncf", "我们请你吃饭", 1);
+            checkRank(engine, "wmqncf", "我们去哪吃饭", 5);
+            checkRank(engine, "nwsqnl", "你晚上去哪里", 1);
+            checkRank(engine, "nxblm", "你下班了吗", 10);
+            checkRank(engine, "wqncf", "我请你吃饭", 1);
+            checkRank(engine, "wxcf", "我想吃饭", 3);
+            checkRank(engine, "wxqcf", "我想去吃饭", 3);
+            checkRank(engine, "wxhj", "我想回家", 3);
+            checkRank(engine, "wycf", "我要吃饭", 3);
+            checkRank(engine, "wmqcf", "我们去吃饭", 3);
+            checkRank(engine, "bwkyx", "帮我看一下", 1);
+            checkRank(engine, "mfnl", "麻烦你了", 1);
+            checkRank(engine, "xknl", "辛苦你了", 3);
+            checkRank(engine, "gwddh", "给我打电话", 1);
+            checkRank(engine, "jttqzh", "今天天气真好", 3);
+            checkRank(engine, "jttqhh", "今天天气很好", 3);
+            checkRank(engine, "fcgx", "非常感谢", 3);
+            checkRank(engine, "bykq", "不用客气", 5);
+            checkRank(engine, "lsxx", "路上小心", 5);
+        }
+
         // Latency benchmark
-        String[] benchQueries = {"sm", "zm", "zmshoufei", "zmsf", "smshihou", "wmxianzai", "shf", "zmban", "buqchu", "bjdx"};
+        String[] benchQueries = {"sm", "zm", "zmshoufei", "zmsf", "smshihou", "wmxianzai", "shf", "zmban", "buqchu", "bjdx", "jwqncf"};
         for (String q : benchQueries) engine.candidates(q, 160, Dict.MODE_FULL);
         long[] times = new long[50];
         for (int i = 0; i < times.length; i++) {

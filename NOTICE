@@ -1,4 +1,4 @@
-MiniIME — Legal, License, and Third-Party Data Notices (v1.58.2 Clean-Room Edition)
+MiniIME — Legal, License, and Third-Party Data Notices (v1.59.0 Clean-Room Edition)
 ===================================================================================
 
 Application Code & Architecture Separation
@@ -78,15 +78,25 @@ Bundled Data Assets & License Summary
    Strictly disjoint from `tools/eval/gold_modern_{dev,test}.tsv`; stored in
    plaintext with SHA-256 verification in `asset_manifest.json` (zero DRM).
 
+2c. `app/src/main/assets/poslm.bin` (Compact Chinese POS 3-Gram Grammar LM — MIT + CC BY 4.0 + Skywork Community License)
+   Compact 18-tag coarse Chinese syntactic trigram model (`POS1` binary format,
+   19,348-word UTF-8 lexicon, ~240 KB raw / ~114 KB compressed) built by
+   `tools/build_poslm.py` using MIT `fxsjy/jieba` offline POS tagging over balanced
+   spoken + web clean-room sentences from:
+   - `OPUS-OpenSubtitles` (`zh_cn` Simplified Chinese conversational subtitles, CC BY 4.0)
+   - `SkyPile-150B` (Skywork Community License)
+   Stored in plaintext with SHA-256 verification in `asset_manifest.json` (zero DRM).
+
 3. `app/src/main/assets/reranker-4m.safetensors` (Apache-2.0 Weights)
    4M-parameter INT8-quantized causal LM reranker (`chinese-ime-lm` v1).
    Weights licensed under Apache-2.0; see `tools/lexicon/licenses/minime-reranker-4M-LICENSE.txt`
    and full provenance manifest `tools/lexicon/licenses/minime-reranker-4M-provenance.json`.
-   Trained on SkyPile-150B selected shards (Skywork Community License — full
-   official license PDF bundled at `tools/lexicon/licenses/Skywork-Community-License.pdf`
-   and inside APK at `assets/licenses/Skywork-Community-License.pdf`) plus
-   project-authored synthetic short sentences. Contains zero research-only
-   datasets (zero LCCC).
+   Trained from scratch on a spoken-balanced clean-room mixture of
+   `OPUS-OpenSubtitles zh_cn` (CC BY 4.0) + `SkyPile-150B` selected shards
+   (Skywork Community License — full official license PDF bundled at
+   `tools/lexicon/licenses/Skywork-Community-License.pdf` and inside APK at
+   `assets/licenses/Skywork-Community-License.pdf`) + project-authored colloquial
+   templates. Contains zero research-only datasets (zero LCCC).
 
 4. `app/src/main/assets/english.tsv` (MIT-like / SCOWL)
    Derived directly from SCOWL-derived Hunspell `en_US` 2020.12.07 (`5ef55f9`)

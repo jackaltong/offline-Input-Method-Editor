@@ -25,6 +25,7 @@ final class AppStrings {
     static final String ASSET_DICT = d(0x37C048C0, new byte[]{-102, 60, 98, 93, 48, 32, 85, -26});
     static final String ASSET_BIGRAM = d(0x5C28F5A1, new byte[]{105, -127, 13, -11, -126, 113, 14, -62, 92, -45});
     static final String ASSET_CHAR_LM = d(0x7E4B16D0, new byte[]{-41, -52, -101, 122, -87, -56, -43, 95, 69, -39});
+    static final String ASSET_POS_LM = d(0x5A3C9E21, new byte[]{-36, 63, -105, -107, 118, 112, -92, -47, -63});
     static final String ASSET_RERANKER = d(0x0091A282, new byte[]{38, 30, -58, -124, -86, -75, 112, -87, 4, -79, -34, 40, -2, 13, -31, 105, 59, -115, 19, 81, 1, 51, -28});
     static final String ASSET_NEXT_PHRASES = d(0x24FA4F63, new byte[]{14, -21, -27, 55, -9, -17, 113, -128, 102, -118, -106, -84, -40, 112, -91, -36});
     static final String ASSET_ENGLISH = d(0x4962FC44, new byte[]{-24, 111, -128, -51, -28, 42, 102, 59, -127, -81, 68});

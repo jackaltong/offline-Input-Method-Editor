@@ -975,6 +975,9 @@ public final class UserLexicon {
                 }
             }
             if (!temporary.renameTo(target)) {
+                if (target.exists() && target.delete() && temporary.renameTo(target)) {
+                    return true;
+                }
                 temporary.delete();
                 return false;
             }

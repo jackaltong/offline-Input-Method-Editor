@@ -1510,7 +1510,7 @@ public final class SetupActivity extends Activity {
         shell.addView(titleView);
 
         TextView metaView = new TextView(this);
-        metaView.setText("MiniIME 1.58.2 商用净室版 · Copyright © 2026 tonghuatuo, jiayuan");
+        metaView.setText("MiniIME 1.59.0 商用净室版 · Copyright © 2026 tonghuatuo, jiayuan");
         metaView.setTextColor(muted);
         metaView.setTextSize(11.5f);
         LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(

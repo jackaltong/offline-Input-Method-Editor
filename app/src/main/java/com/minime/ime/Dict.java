@@ -685,6 +685,135 @@ public final class Dict {
     }
 
     /**
+     * Top {@code limit} distinct-word entries matching {@code target} in {@code MODE_INITIALS},
+     * skipping duplicate polyphonic readings (e.g. 那=na/nei, 哪=na/nei, 的=de/di) so polyphonic
+     * characters never consume multiple top-N slots.
+     */
+    public List<Entry> exactTopUniqueInitials(String target, int limit) {
+        if (size == 0 || limit <= 0 || target == null || target.isEmpty()) {
+            return Collections.emptyList();
+        }
+        int lo = lowerBound(MODE_INITIALS, target);
+        if (lo >= size || compareWith(MODE_INITIALS, sortedInit[lo], target) != 0) {
+            return Collections.emptyList();
+        }
+        List<Entry> out = new ArrayList<>(Math.min(limit, 24));
+        java.util.Set<String> seen = new java.util.HashSet<>(limit * 2);
+        for (int i = lo; i < size && out.size() < limit; i++) {
+            int e = sortedInit[i];
+            if (compareWith(MODE_INITIALS, e, target) != 0) break;
+            String w = wordOf(e);
+            if (seen.add(w)) {
+                out.add(new Entry(w, keyOf(e), freq[e]));
+            }
+        }
+        return out;
+    }
+
+    /** 26-bit mask of valid syllable initial letters ('a'..'z') for single Han character {@code ch}. */
+    public int charInitialMask(char ch) {
+        String[] rs = charReadings.get(ch);
+        if (rs == null) return 0;
+        int mask = 0;
+        for (String r : rs) {
+            if (!r.isEmpty()) {
+                int bit = r.charAt(0) - 'a';
+                if (bit >= 0 && bit < 26) mask |= (1 << bit);
+            }
+        }
+        return mask;
+    }
+
+    /**
+     * Returns the highest-frequency dictionary entry for single Han character {@code ch}
+     * whose pinyin reading begins with {@code init}, or null if none exists.
+     */
+    public Entry bestCharEntryWithInitial(char ch, char init) {
+        String[] rs = charReadings.get(ch);
+        if (rs == null) return null;
+        String targetWord = String.valueOf(ch);
+        Entry best = null;
+        for (String r : rs) {
+            if (r.isEmpty() || r.charAt(0) != init) continue;
+            int lo = lowerBound(MODE_FULL, r);
+            for (int i = lo; i < size; i++) {
+                int e = sortedFull[i];
+                if (compareWith(MODE_FULL, e, r) != 0) break;
+                if (wordOf(e).equals(targetWord)) {
+                    if (best == null || freq[e] > best.freq) {
+                        best = new Entry(targetWord, r, freq[e]);
+                    }
+                    break;
+                }
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Finds dictionary entries whose 26-key syllable initials equal {@code initKey}
+     * and whose Han word equals one of {@code targetWords} (e.g. top BigramLm
+     * successors of a preceding decoded word). Uses binary search on {@code sortedInit}
+     * plus a 64-bit bloom prefilter.
+     */
+    public List<Entry> matchInitialsWords(String initKey, List<String> targetWords) {
+        if (size == 0 || initKey == null || initKey.isEmpty()
+                || !hasInitLength(initKey.length())
+                || targetWords == null || targetWords.isEmpty()) {
+            return Collections.emptyList();
+        }
+        int tCount = targetWords.size();
+        byte[][] targetBytes = new byte[tCount][];
+        int valid = 0;
+        int lenMask = 0;
+        long bloom = 0L;
+        for (int i = 0; i < tCount; i++) {
+            String w = targetWords.get(i);
+            if (w == null || w.isEmpty()) continue;
+            byte[] b = w.getBytes(UTF8);
+            if (b.length < 3 || b.length > 24) continue;
+            targetBytes[valid++] = b;
+            lenMask |= (1 << b.length);
+            int h = ((b[1] & 0xFF) ^ ((b[2] & 0xFF) * 31) ^ (b[b.length - 1] & 0xFF)) & 63;
+            bloom |= (1L << h);
+        }
+        if (valid == 0) return Collections.emptyList();
+
+        int lo = lowerBound(MODE_INITIALS, initKey);
+        if (lo >= size || compareWith(MODE_INITIALS, sortedInit[lo], initKey) != 0) {
+            return Collections.emptyList();
+        }
+        List<Entry> out = new ArrayList<>(Math.min(valid, 16));
+        final int maxScan = 4096;
+        for (int i = lo, scanned = 0; i < size && scanned < maxScan; i++, scanned++) {
+            int e = sortedInit[i];
+            if (compareWith(MODE_INITIALS, e, initKey) != 0) break;
+            int ws = wordOff[e];
+            int wlen = wordOff[e + 1] - ws;
+            if (wlen < 3 || wlen > 24 || (lenMask & (1 << wlen)) == 0) continue;
+            int h = ((wordData[ws + 1] & 0xFF) ^ ((wordData[ws + 2] & 0xFF) * 31)
+                    ^ (wordData[ws + wlen - 1] & 0xFF)) & 63;
+            if ((bloom & (1L << h)) == 0L) continue;
+            for (int t = 0; t < valid; t++) {
+                byte[] tb = targetBytes[t];
+                if (tb.length != wlen) continue;
+                boolean eq = true;
+                for (int k = 0; k < wlen; k++) {
+                    if (wordData[ws + k] != tb[k]) {
+                        eq = false;
+                        break;
+                    }
+                }
+                if (eq) {
+                    out.add(new Entry(wordOf(e), keyOf(e), freq[e]));
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
      * Top {@code limit} entries whose syllables match {@code tokens} (each token is a
      * single initial letter, a digraph initial zh/ch/sh, or a complete pinyin syllable).
      * Uses the frequency-sorted initials index so top hits are found in microseconds.
@@ -896,14 +1025,47 @@ public final class Dict {
 
     /** True if the dictionary already contains the exact (word, fullPinyin) pair. */
     public boolean hasWordReading(String word, String fullPinyin) {
-        if (size == 0 || word == null || fullPinyin == null || fullPinyin.isEmpty()) return false;
+        return exactWordFreq(word, fullPinyin) > 0;
+    }
+
+    /** Returns the dictionary frequency for exact (word, fullPinyin), or 0 if absent. */
+    public int exactWordFreq(String word, String fullPinyin) {
+        if (size == 0 || word == null || fullPinyin == null || fullPinyin.isEmpty()) return 0;
         int lo = lowerBound(MODE_FULL, fullPinyin);
         for (int i = lo; i < size; i++) {
             int e = sortedFull[i];
             if (compareWith(MODE_FULL, e, fullPinyin) != 0) break;
-            if (wordOf(e).equals(word)) return true;
+            if (wordOf(e).equals(word)) return freq[e];
         }
-        return false;
+        return 0;
+    }
+
+    /**
+     * Resolves the highest-frequency concatenated full-pinyin key for a short Han word
+     * (1–4 chars) using the loaded single-character reading table, or null if unknown.
+     */
+    public String primaryPinyinOf(String word) {
+        if (size == 0 || word == null || word.isEmpty() || word.length() > 4) return null;
+        StringBuilder sb = new StringBuilder(word.length() * 4);
+        for (int i = 0; i < word.length(); i++) {
+            char ch = word.charAt(i);
+            String[] rs = charReadings.get(ch);
+            if (rs == null || rs.length == 0) return null;
+            String bestR = rs[0];
+            if (rs.length > 1) {
+                String cs = String.valueOf(ch);
+                int bestF = exactWordFreq(cs, bestR);
+                for (int j = 1; j < rs.length; j++) {
+                    int f = exactWordFreq(cs, rs[j]);
+                    if (f > bestF) {
+                        bestF = f;
+                        bestR = rs[j];
+                    }
+                }
+            }
+            sb.append(bestR);
+        }
+        return sb.toString();
     }
 
     /**
