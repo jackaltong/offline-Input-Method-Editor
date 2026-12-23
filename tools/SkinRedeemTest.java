@@ -7,8 +7,8 @@ import java.nio.file.Files;
 import java.util.Set;
 
 /**
- * Unit tests for hidden skin & keystroke sound-pack registries, 44.1 kHz DSP PCM
- * synthesizers, 3D Taubin heart geometry, and UI isolation invariants.
+ * Unit tests for hidden skin & keystroke sound-pack redeem registries, 44.1 kHz DSP PCM
+ * synthesizers, 3D Taubin heart geometry, and easter-egg isolation invariants.
  */
 public final class SkinRedeemTest {
     private static int checks = 0;
@@ -40,33 +40,36 @@ public final class SkinRedeemTest {
     }
 
     public static void main(String[] args) throws Exception {
-        // 1. Skin registry invariants (normalization, rejection of invalid codes, CSV persistence)
-        check("normalize trims & lowercases", "sample_code".equals(SkinRedeemStore.normalize("  SaMpLe_CoDe \n")));
-        check("normalize null -> empty", "".equals(SkinRedeemStore.normalize(null)));
-        check("null/empty/invalid skin codes rejected",
+        // 1. Active hidden skin redeem code (motianlun -> ocean_ferris); removed abstract skins rejected
+        check("motianlun -> ocean_ferris",
+                SkinRedeemStore.SKIN_OCEAN_FERRIS.equals(SkinRedeemStore.resolveSkinId("motianlun")));
+        check("MOTIANLUN uppercase trimmed",
+                SkinRedeemStore.SKIN_OCEAN_FERRIS.equals(SkinRedeemStore.resolveSkinId("  MoTianLun \n")));
+        check("removed codes no longer resolve",
+                SkinRedeemStore.resolveSkinId("tonghuatuo") == null
+                        && SkinRedeemStore.resolveSkinId("xzmm") == null
+                        && SkinRedeemStore.resolveSkinId("rzjs") == null);
+        check("null/empty/music rejected as skin code",
                 SkinRedeemStore.resolveSkinId(null) == null
                         && SkinRedeemStore.resolveSkinId("") == null
-                        && SkinRedeemStore.resolveSkinId("invalid_code_000") == null);
-        check("registered hidden skin list non-empty", SkinRedeemStore.allHiddenSkinIds().length >= 1);
+                        && SkinRedeemStore.resolveSkinId("music") == null);
 
         String csv = SkinRedeemStore.unlockInCsv("", SkinRedeemStore.SKIN_OCEAN_FERRIS);
         csv = SkinRedeemStore.unlockInCsv(csv, SkinRedeemStore.SKIN_OCEAN_FERRIS);
-        Set<String> unlocked = SkinRedeemStore.parseUnlocked("removed_skin_a, " + csv + ", removed_skin_b");
-        check("parser retains valid ocean_ferris & drops unknown IDs",
+        Set<String> unlocked = SkinRedeemStore.parseUnlocked("christmas_dance, " + csv + ", golden_summit");
+        check("parser retains valid ocean_ferris & drops removed IDs",
                 unlocked.size() == 1 && unlocked.contains(SkinRedeemStore.SKIN_OCEAN_FERRIS));
-        check("ferris label present",
-                SkinRedeemStore.labelFor(SkinRedeemStore.SKIN_OCEAN_FERRIS) != null
-                        && !SkinRedeemStore.labelFor(SkinRedeemStore.SKIN_OCEAN_FERRIS).isEmpty());
+        check("ferris label", "🎡 海面摩天轮".equals(SkinRedeemStore.labelFor(SkinRedeemStore.SKIN_OCEAN_FERRIS)));
 
-        // 2. Keystroke sound registry & default silent state
-        check("empty/invalid sound codes rejected",
-                !KeySoundStore.isValidRedeemCode(null)
-                        && !KeySoundStore.isValidRedeemCode("")
-                        && !KeySoundStore.isValidRedeemCode("invalid_sound_code_000"));
+        // 2. Keystroke sound redeem registry & default silent state
+        check("music valid sound code", KeySoundStore.isValidRedeemCode("music"));
+        check("MUSIC uppercase trimmed valid", KeySoundStore.isValidRedeemCode("  MUSIC "));
+        check("empty/wrong sound codes rejected",
+                !KeySoundStore.isValidRedeemCode("") && !KeySoundStore.isValidRedeemCode("motianlun"));
         check("3 sound packs registered (none + 2)", KeySoundStore.SOUND_IDS.length == 3);
         check("default index 0 is silent none", KeySoundStore.SOUND_NONE.equals(KeySoundStore.SOUND_IDS[0]));
-        check("unknown sound id rejected", !KeySoundStore.isValidSoundId("unknown_pack"));
-        check("crisp sound labeled 清脆音",
+        check("removed wow pack rejected", !KeySoundStore.isValidSoundId("wow"));
+        check("crisp sound renamed to 清脆音",
                 KeySoundStore.labelFor(KeySoundStore.SOUND_MECHANICAL).contains("清脆音"));
 
         // 3. 44.1 kHz Studio DSP PCM synthesizer quality checks
@@ -75,13 +78,17 @@ public final class SkinRedeemTest {
         checkWav("crisp normal", KeySoundStore.synthesizeMechanicalWav(false), 2500, 4500);
         checkWav("crisp deep", KeySoundStore.synthesizeMechanicalWav(true), 2500, 4500);
 
-        // 4. Source audits: intro-page isolation, true 3D Taubin heart, audio engine invariants
+        // 4. Source audits: intro-page isolation, true 3D Taubin heart, removed skins gone, no plaintext codes
         if (args.length >= 1) {
             File root = new File(args[0]);
             String setup = new String(Files.readAllBytes(
                     new File(root, "app/src/main/java/com/minime/ime/SetupActivity.java").toPath()), StandardCharsets.UTF_8);
             String intro = new String(Files.readAllBytes(
                     new File(root, "app/src/main/java/com/minime/ime/IntroFeatureCards.java").toPath()), StandardCharsets.UTF_8);
+            String skinStore = new String(Files.readAllBytes(
+                    new File(root, "app/src/main/java/com/minime/ime/SkinRedeemStore.java").toPath()), StandardCharsets.UTF_8);
+            String soundStore = new String(Files.readAllBytes(
+                    new File(root, "app/src/main/java/com/minime/ime/KeySoundStore.java").toPath()), StandardCharsets.UTF_8);
             String soundEngine = new String(Files.readAllBytes(
                     new File(root, "app/src/main/java/com/minime/ime/KeySoundEngine.java").toPath()), StandardCharsets.UTF_8);
             String tree3d = new String(Files.readAllBytes(
@@ -93,6 +100,8 @@ public final class SkinRedeemTest {
                     !setup.contains("海面摩天轮") && !setup.contains("兑换码"));
             check("IntroFeatureCards hides all easter eggs",
                     !intro.contains("海面摩天轮") && !intro.contains("兑换码"));
+            check("SkinRedeemStore hides plaintext motianlun code", !skinStore.contains("motianlun"));
+            check("KeySoundStore hides plaintext music code", !soundStore.contains("\"music\""));
             check("KeySoundEngine uses USAGE_MEDIA AudioTrack (not muted STREAM_SYSTEM)",
                     soundEngine.contains("USAGE_MEDIA") && soundEngine.contains("AudioTrack"));
             check("ChristmasTree3DRenderer uses 3D Taubin heart equation & has ZERO text",

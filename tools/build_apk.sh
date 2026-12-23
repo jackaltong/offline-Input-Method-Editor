@@ -17,14 +17,32 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ANDROID_JAR="${ANDROID_JAR:-/tmp/sdk_platform/android-34/android.jar}"
 BUILD_TOOLS="${BUILD_TOOLS:-/tmp/sdk_bt/android-14}"
 OUT="${OUT:-$ROOT/build}"
-APK="${APK_OUT:-$ROOT/MiniIME.apk}"
+EDITION="${EDITION:-lite}"
+if [ "$EDITION" != "lite" ] && [ "$EDITION" != "pro" ]; then
+  echo "error: EDITION must be 'lite' or 'pro' (got '$EDITION')" >&2
+  exit 2
+fi
 APP="$ROOT/app/src/main"
 PG_CONF="$ROOT/app/proguard-rules.pro"
-PKG="com.minime.ime"
 MIN_SDK=21
 TARGET_SDK=34
 VERSION_NAME="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$APP/AndroidManifest.xml" | head -1)"
-MAPPING_ARCHIVE="${MAPPING_OUT:-$(dirname "$APK")/mapping-${VERSION_NAME:-unknown}.txt}"
+if [ "$EDITION" = "pro" ]; then
+  PKG="com.minime.ime.pro"
+  IS_PRO_FLAG="true"
+  APK="${APK_OUT:-$ROOT/MiniIME-pro.apk}"
+  MAPPING_ARCHIVE="${MAPPING_OUT:-$(dirname "$APK")/mapping-${VERSION_NAME:-unknown}-pro.txt}"
+  PRO_MODEL="${PRO_MODEL:-$ROOT/models/reranker-12m.safetensors}"
+  if [ ! -f "$PRO_MODEL" ]; then
+    echo "error: Pro model not found at $PRO_MODEL" >&2
+    exit 2
+  fi
+else
+  PKG="com.minime.ime"
+  IS_PRO_FLAG="false"
+  APK="${APK_OUT:-$ROOT/MiniIME.apk}"
+  MAPPING_ARCHIVE="${MAPPING_OUT:-$(dirname "$APK")/mapping-${VERSION_NAME:-unknown}-lite.txt}"
+fi
 
 rm -rf "$OUT"
 mkdir -p "$OUT/res" "$OUT/classes" "$OUT/dex" "$OUT/gen" "$OUT/packer_classes"
@@ -84,10 +102,17 @@ if [ -z "$NDK_DIR" ] && [ -d "$HOME/Library/Android/sdk/ndk" ]; then
   NDK_DIR="$(ls -d "$HOME/Library/Android/sdk/ndk"/* 2>/dev/null | sort -V | tail -1 || true)"
 fi
 
-ASSET_DIR="$APP/assets"
+ASSET_SRC="$APP/assets"
+if [ "$EDITION" = "pro" ]; then
+  mkdir -p "$OUT/assets_pro_src"
+  cp -R "$APP/assets/." "$OUT/assets_pro_src/"
+  cp "$PRO_MODEL" "$OUT/assets_pro_src/reranker-4m.safetensors"
+  ASSET_SRC="$OUT/assets_pro_src"
+fi
+ASSET_DIR="$ASSET_SRC"
 MENC_CFLAGS=()
 if [ "${DISABLE_ASSET_LOCK:-0}" != "1" ] && [ -n "$NDK_DIR" ] && [ -f "$ROOT/tools/MencPacker.java" ]; then
-  echo "[0/7] pack assets (MENC-Seal v2: open plaintext + native-only 3-factor AES-256-GCM)"
+  echo "[0/7] pack assets ($EDITION, MENC-Seal v2: open plaintext + native-only 3-factor AES-256-GCM)"
   javac -encoding UTF-8 -d "$OUT/packer_classes" \
     "$APP/java/com/minime/ime/BuildFlags.java" \
     "$APP/java/com/minime/ime/AppStrings.java" \
@@ -96,15 +121,28 @@ if [ "${DISABLE_ASSET_LOCK:-0}" != "1" ] && [ -n "$NDK_DIR" ] && [ -f "$ROOT/too
     "$ROOT/tools/MencPacker.java"
   MK_ARG="${MINIME_ASSET_MK_HEX:-random}"
   java -cp "$OUT/packer_classes" MencPacker \
-    "$APP/assets" "$OUT/assets_packed" "$OUT/menc_key_fragments.h" "$MK_ARG" "$CERT_HEX"
+    "$ASSET_SRC" "$OUT/assets_packed" "$OUT/menc_key_fragments.h" "$MK_ARG" "$CERT_HEX"
   ASSET_DIR="$OUT/assets_packed"
   MENC_CFLAGS=("-I$OUT" "-DMINIIME_HAVE_MENC_FRAGMENTS=1")
 fi
 
 echo "[1/7] aapt2 compile"
 "$BUILD_TOOLS/aapt2" compile --dir "$APP/res" -o "$OUT/res/resources.zip"
+EXTRA_LINK_ARGS=()
+if [ "$EDITION" = "pro" ]; then
+  mkdir -p "$OUT/res_pro/values"
+  cat > "$OUT/res_pro/values/strings.xml" <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MiniIME Pro</string>
+    <string name="import_dict_label">导入到 MiniIME Pro 词库</string>
+</resources>
+EOF
+  "$BUILD_TOOLS/aapt2" compile --dir "$OUT/res_pro" -o "$OUT/res/resources_pro.zip"
+  EXTRA_LINK_ARGS=(--rename-manifest-package "$PKG" -R "$OUT/res/resources_pro.zip")
+fi
 
-echo "[2/7] aapt2 link"
+echo "[2/7] aapt2 link ($EDITION -> $PKG)"
 "$BUILD_TOOLS/aapt2" link \
   -o "$OUT/base.apk" \
   -I "$ANDROID_JAR" \
@@ -115,6 +153,7 @@ echo "[2/7] aapt2 link"
   --min-sdk-version "$MIN_SDK" \
   --target-sdk-version "$TARGET_SDK" \
   --auto-add-overlay \
+  "${EXTRA_LINK_ARGS[@]}" \
   "$OUT/res/resources.zip"
 
 echo "[3/7] javac"
@@ -127,6 +166,7 @@ cat > "$OUT/gen/com/minime/ime/BuildFlags.java" <<EOF
 package com.minime.ime;
 final class BuildFlags {
     static final boolean REQUIRE_NATIVE_INTEGRITY = $REQ_INTEGRITY;
+    static final boolean IS_PRO = $IS_PRO_FLAG;
     private BuildFlags() {}
 }
 EOF
@@ -164,6 +204,9 @@ if [ -n "$NDK_DIR" ] && [ -f "$APP/jni/minime_lm.c" ]; then
   TOOLCHAIN="$(ls -d "$NDK_DIR/toolchains/llvm/prebuilt"/*/bin 2>/dev/null | head -1)"
   mkdir -p "$OUT/native/lib/arm64-v8a" "$OUT/native/lib/armeabi-v7a" "$OUT/native/lib/x86_64"
   COMMON_CFLAGS=(-O3 -shared -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections -Wall -Wextra -Wl,--gc-sections -Wl,-z,relro -Wl,-z,now -Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL -s)
+  if [ "$EDITION" = "pro" ]; then
+    COMMON_CFLAGS+=(-DMINIIME_PKG_PRO=1)
+  fi
   "$TOOLCHAIN/aarch64-linux-android21-clang" "${COMMON_CFLAGS[@]}" "${CERT_DEF[@]}" "${MENC_CFLAGS[@]}" \
     "$APP/jni/minime_lm.c" -lm -o "$OUT/native/lib/arm64-v8a/libminime_lm.so"
   "$TOOLCHAIN/armv7a-linux-androideabi21-clang" "${COMMON_CFLAGS[@]}" -mfpu=neon "${CERT_DEF[@]}" "${MENC_CFLAGS[@]}" \

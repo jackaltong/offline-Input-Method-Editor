@@ -141,6 +141,18 @@ public final class NeuralReranker {
 
     public int vocabSize() { return vocabSize; }
     public int maxContext() { return maxCtx; }
+    public boolean isLargeModel() { return nLayer >= 8 || nEmbd >= 256; }
+    public int getLayerCount() { return nLayer; }
+    public int getEmbedDim() { return nEmbd; }
+
+    /** Returns true when every BMP char in {@code s} is directly in the model vocabulary (no UNK). */
+    public boolean hasAllChars(String s) {
+        if (!loaded || s == null || s.isEmpty()) return false;
+        for (int i = 0; i < s.length(); i++) {
+            if (!charToId.containsKey(s.charAt(i))) return false;
+        }
+        return true;
+    }
 
     public synchronized void load(InputStream in) throws IOException {
         load(in, true);

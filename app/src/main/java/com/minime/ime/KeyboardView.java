@@ -311,6 +311,8 @@ public final class KeyboardView extends View {
     };
     private boolean enFontBarOpen;
     private int englishFontStyle = EnglishFontStyle.STYLE_DEFAULT;
+    private boolean englishFontAutoBypassed;
+    private int englishFontBypassReason = EnglishFontStyle.BYPASS_NONE;
     private boolean seniorUpper26;
     private final RectF hideRect = new RectF();
     private final RectF clearPredRect = new RectF();
@@ -996,9 +998,16 @@ public final class KeyboardView extends View {
     }
 
     public void setEnglishFontStyle(int style) {
-        int s = EnglishFontStyle.sanitize(style);
-        if (englishFontStyle == s) return;
+        setEnglishFontState(style, false, EnglishFontStyle.BYPASS_NONE);
+    }
+
+    public void setEnglishFontState(int effectiveStyle, boolean autoBypassed, int bypassReason) {
+        int s = EnglishFontStyle.sanitize(effectiveStyle);
+        if (englishFontStyle == s && englishFontAutoBypassed == autoBypassed
+                && englishFontBypassReason == bypassReason) return;
         englishFontStyle = s;
+        englishFontAutoBypassed = autoBypassed;
+        englishFontBypassReason = bypassReason;
         invalidate();
     }
 
@@ -1377,6 +1386,7 @@ public final class KeyboardView extends View {
             canvas.drawText(chinese ? "▦ 键盘" : "▦键盘", keyboardRect.centerX(), cy, textPaint);
             canvas.drawText(chinese ? "☺ 表情" : "☺表情", emojiRect.centerX(), cy, textPaint);
             if (!chinese && !enFontBtnRect.isEmpty()) {
+                String fontLabel;
                 if (englishFontStyle != EnglishFontStyle.STYLE_DEFAULT) {
                     chipBgPaint.setColor((0x24 << 24) | (accentFg & 0x00FFFFFF));
                     canvas.drawRoundRect(
@@ -1385,10 +1395,19 @@ public final class KeyboardView extends View {
                             9 * density, 9 * density, chipBgPaint);
                     textPaint.setColor(accentFg);
                     textPaint.setFakeBoldText(true);
+                    fontLabel = EnglishFontStyle.LABELS[englishFontStyle];
+                } else if (englishFontAutoBypassed) {
+                    chipBgPaint.setColor((0x1C << 24) | (mutedFg & 0x00FFFFFF));
+                    canvas.drawRoundRect(
+                            enFontBtnRect.left + 3 * density, enFontBtnRect.top + 7 * density,
+                            enFontBtnRect.right - 3 * density, enFontBtnRect.bottom - 7 * density,
+                            9 * density, 9 * density, chipBgPaint);
+                    textPaint.setColor(mutedFg);
+                    fontLabel = EnglishFontStyle.bypassBadgeLabel(englishFontBypassReason);
+                } else {
+                    fontLabel = "𝒜字体";
                 }
-                canvas.drawText(englishFontStyle == EnglishFontStyle.STYLE_DEFAULT
-                        ? "𝒜字体" : EnglishFontStyle.LABELS[englishFontStyle],
-                        enFontBtnRect.centerX(), cy, textPaint);
+                canvas.drawText(fontLabel, enFontBtnRect.centerX(), cy, textPaint);
                 textPaint.setFakeBoldText(false);
                 textPaint.setColor(fgText);
             }

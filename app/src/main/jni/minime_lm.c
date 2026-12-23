@@ -8,8 +8,31 @@
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
 #include <arm_neon.h>
 #define HAS_NEON 1
+#if defined(__aarch64__) && defined(__linux__)
+#include <sys/auxv.h>
+#ifndef AT_HWCAP
+#define AT_HWCAP 16
+#endif
+#ifndef HWCAP_ASIMDDP
+#define HWCAP_ASIMDDP (1UL << 20)
+#endif
+#define CAN_RUNTIME_SDOT 1
+static int g_has_sdot = -1;
+static inline int detect_sdot(void) {
+    int v = g_has_sdot;
+    if (v < 0) {
+        unsigned long hwcap = getauxval(AT_HWCAP);
+        v = (hwcap & HWCAP_ASIMDDP) ? 1 : 0;
+        g_has_sdot = v;
+    }
+    return v;
+}
+#else
+#define CAN_RUNTIME_SDOT 0
+#endif
 #else
 #define HAS_NEON 0
+#define CAN_RUNTIME_SDOT 0
 #endif
 
 #define BOS_ID 2
@@ -103,9 +126,84 @@ static inline int32_t dot_i8_neon(const int8_t *w, const int8_t *x, int cols) {
     return total;
 }
 
+#if CAN_RUNTIME_SDOT
+/*
+ * ARMv8.2-A DotProd (sdot / vdotq_s32) 4-row tiled int8xint8 matvec.
+ * Compiled with target("+dotprod") ONLY for this function and dispatched at
+ * runtime via getauxval(AT_HWCAP) & HWCAP_ASIMDDP so baseline ARMv8.0 devices
+ * never execute an sdot instruction while 2019+ ARM64 devices get 2-3x speedup
+ * with 100% bit-identical int32 accumulation.
+ */
+__attribute__((target("arch=armv8.2-a+dotprod"), noinline))
+static void matvec_i8_4row_sdot(const int8_t *W, const float *S, const float *B,
+                                const int8_t *xq, float x_scale, float *out, int rows, int cols) {
+    int r = 0;
+    for (; r + 4 <= rows; r += 4) {
+        const int8_t *w0 = W + (size_t)(r + 0) * cols;
+        const int8_t *w1 = W + (size_t)(r + 1) * cols;
+        const int8_t *w2 = W + (size_t)(r + 2) * cols;
+        const int8_t *w3 = W + (size_t)(r + 3) * cols;
+        int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0);
+        int32x4_t a2 = vdupq_n_s32(0), a3 = vdupq_n_s32(0);
+        int c = 0;
+        for (; c + 32 <= cols; c += 32) {
+            int8x16_t vx0 = vld1q_s8(xq + c);
+            int8x16_t vx1 = vld1q_s8(xq + c + 16);
+            a0 = vdotq_s32(a0, vld1q_s8(w0 + c), vx0);
+            a0 = vdotq_s32(a0, vld1q_s8(w0 + c + 16), vx1);
+            a1 = vdotq_s32(a1, vld1q_s8(w1 + c), vx0);
+            a1 = vdotq_s32(a1, vld1q_s8(w1 + c + 16), vx1);
+            a2 = vdotq_s32(a2, vld1q_s8(w2 + c), vx0);
+            a2 = vdotq_s32(a2, vld1q_s8(w2 + c + 16), vx1);
+            a3 = vdotq_s32(a3, vld1q_s8(w3 + c), vx0);
+            a3 = vdotq_s32(a3, vld1q_s8(w3 + c + 16), vx1);
+        }
+        for (; c + 16 <= cols; c += 16) {
+            int8x16_t vx = vld1q_s8(xq + c);
+            a0 = vdotq_s32(a0, vld1q_s8(w0 + c), vx);
+            a1 = vdotq_s32(a1, vld1q_s8(w1 + c), vx);
+            a2 = vdotq_s32(a2, vld1q_s8(w2 + c), vx);
+            a3 = vdotq_s32(a3, vld1q_s8(w3 + c), vx);
+        }
+        int32_t d0 = vaddvq_s32(a0), d1 = vaddvq_s32(a1);
+        int32_t d2 = vaddvq_s32(a2), d3 = vaddvq_s32(a3);
+        for (; c < cols; c++) {
+            int32_t xv = (int32_t)xq[c];
+            d0 += (int32_t)w0[c] * xv;
+            d1 += (int32_t)w1[c] * xv;
+            d2 += (int32_t)w2[c] * xv;
+            d3 += (int32_t)w3[c] * xv;
+        }
+        float b0 = B ? B[r + 0] : 0.0f, b1 = B ? B[r + 1] : 0.0f;
+        float b2 = B ? B[r + 2] : 0.0f, b3 = B ? B[r + 3] : 0.0f;
+        out[r + 0] = (float)d0 * (S[r + 0] * x_scale) + b0;
+        out[r + 1] = (float)d1 * (S[r + 1] * x_scale) + b1;
+        out[r + 2] = (float)d2 * (S[r + 2] * x_scale) + b2;
+        out[r + 3] = (float)d3 * (S[r + 3] * x_scale) + b3;
+    }
+    for (; r < rows; r++) {
+        const int8_t *w = W + (size_t)r * cols;
+        int32x4_t acc = vdupq_n_s32(0);
+        int c = 0;
+        for (; c + 16 <= cols; c += 16) {
+            acc = vdotq_s32(acc, vld1q_s8(w + c), vld1q_s8(xq + c));
+        }
+        int32_t d = vaddvq_s32(acc);
+        for (; c < cols; c++) d += (int32_t)w[c] * (int32_t)xq[c];
+        out[r] = (float)d * (S[r] * x_scale) + (B ? B[r] : 0.0f);
+    }
+}
+#endif
+
 /* 4-row tiled NEON int8xint8 matvec: loads x once per 4 weight rows. */
 static void matvec_i8_4row(const int8_t *W, const float *S, const float *B,
                            const int8_t *xq, float x_scale, float *out, int rows, int cols) {
+#if CAN_RUNTIME_SDOT
+    if (detect_sdot()) {
+        matvec_i8_4row_sdot(W, S, B, xq, x_scale, out, rows, cols);
+        return;
+    }
+#endif
     int r = 0;
     for (; r + 4 <= rows; r += 4) {
         const int8_t *w0 = W + (size_t)(r + 0) * cols;
@@ -165,6 +263,59 @@ static void matvec_i8_4row(const int8_t *W, const float *S, const float *B,
     }
     for (; r < rows; r++) {
         int32_t d = dot_i8_neon(W + (size_t)r * cols, xq, cols);
+        out[r] = (float)d * (S[r] * x_scale) + (B ? B[r] : 0.0f);
+    }
+}
+#elif defined(__AVX2__)
+#include <immintrin.h>
+static inline int32_t hsum256_epi32(__m256i v) {
+    __m128i lo = _mm256_castsi256_si128(v);
+    __m128i hi = _mm256_extracti128_si256(v, 1);
+    __m128i s = _mm_add_epi32(lo, hi);
+    s = _mm_add_epi32(s, _mm_shuffle_epi32(s, _MM_SHUFFLE(1, 0, 3, 2)));
+    s = _mm_add_epi32(s, _mm_shuffle_epi32(s, _MM_SHUFFLE(2, 3, 0, 1)));
+    return _mm_cvtsi128_si32(s);
+}
+static void matvec_i8_4row(const int8_t *W, const float *S, const float *B,
+                           const int8_t *xq, float x_scale, float *out, int rows, int cols) {
+    int r = 0;
+    for (; r + 4 <= rows; r += 4) {
+        const int8_t *w0 = W + (size_t)(r + 0) * cols;
+        const int8_t *w1 = W + (size_t)(r + 1) * cols;
+        const int8_t *w2 = W + (size_t)(r + 2) * cols;
+        const int8_t *w3 = W + (size_t)(r + 3) * cols;
+        __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256();
+        __m256i a2 = _mm256_setzero_si256(), a3 = _mm256_setzero_si256();
+        int c = 0;
+        for (; c + 16 <= cols; c += 16) {
+            __m256i vx = _mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i *)(xq + c)));
+            a0 = _mm256_add_epi32(a0, _mm256_madd_epi16(_mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i *)(w0 + c))), vx));
+            a1 = _mm256_add_epi32(a1, _mm256_madd_epi16(_mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i *)(w1 + c))), vx));
+            a2 = _mm256_add_epi32(a2, _mm256_madd_epi16(_mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i *)(w2 + c))), vx));
+            a3 = _mm256_add_epi32(a3, _mm256_madd_epi16(_mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i *)(w3 + c))), vx));
+        }
+        int32_t d0 = hsum256_epi32(a0), d1 = hsum256_epi32(a1);
+        int32_t d2 = hsum256_epi32(a2), d3 = hsum256_epi32(a3);
+        for (; c < cols; c++) {
+            int32_t xv = (int32_t)xq[c];
+            d0 += (int32_t)w0[c] * xv; d1 += (int32_t)w1[c] * xv;
+            d2 += (int32_t)w2[c] * xv; d3 += (int32_t)w3[c] * xv;
+        }
+        out[r + 0] = (float)d0 * (S[r + 0] * x_scale) + (B ? B[r + 0] : 0.0f);
+        out[r + 1] = (float)d1 * (S[r + 1] * x_scale) + (B ? B[r + 1] : 0.0f);
+        out[r + 2] = (float)d2 * (S[r + 2] * x_scale) + (B ? B[r + 2] : 0.0f);
+        out[r + 3] = (float)d3 * (S[r + 3] * x_scale) + (B ? B[r + 3] : 0.0f);
+    }
+    for (; r < rows; r++) {
+        const int8_t *w = W + (size_t)r * cols;
+        __m256i a = _mm256_setzero_si256();
+        int c = 0;
+        for (; c + 16 <= cols; c += 16) {
+            __m256i vx = _mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i *)(xq + c)));
+            a = _mm256_add_epi32(a, _mm256_madd_epi16(_mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i *)(w + c))), vx));
+        }
+        int32_t d = hsum256_epi32(a);
+        for (; c < cols; c++) d += (int32_t)w[c] * (int32_t)xq[c];
         out[r] = (float)d * (S[r] * x_scale) + (B ? B[r] : 0.0f);
     }
 }
@@ -601,12 +752,22 @@ lm_verify_app(JNIEnv *env, jclass clazz, jobject context) {
     return JNI_TRUE;
 #else
     static const uint8_t expected_cert[32] = { MINIIME_CERT_BYTES };
+#ifdef MINIIME_PKG_PRO
+    static const uint8_t pkg_enc[] = {
+        MENC_E('c',0,0x37), MENC_E('o',1,0x37), MENC_E('m',2,0x37), MENC_E('.',3,0x37),
+        MENC_E('m',4,0x37), MENC_E('i',5,0x37), MENC_E('n',6,0x37), MENC_E('i',7,0x37),
+        MENC_E('m',8,0x37), MENC_E('e',9,0x37), MENC_E('.',10,0x37), MENC_E('i',11,0x37),
+        MENC_E('m',12,0x37), MENC_E('e',13,0x37), MENC_E('.',14,0x37), MENC_E('p',15,0x37),
+        MENC_E('r',16,0x37), MENC_E('o',17,0x37)
+    };
+#else
     static const uint8_t pkg_enc[] = {
         MENC_E('c',0,0x37), MENC_E('o',1,0x37), MENC_E('m',2,0x37), MENC_E('.',3,0x37),
         MENC_E('m',4,0x37), MENC_E('i',5,0x37), MENC_E('n',6,0x37), MENC_E('i',7,0x37),
         MENC_E('m',8,0x37), MENC_E('e',9,0x37), MENC_E('.',10,0x37), MENC_E('i',11,0x37),
         MENC_E('m',12,0x37), MENC_E('e',13,0x37)
     };
+#endif
     char expected_pkg[sizeof(pkg_enc) + 1];
     menc_unmask_str(expected_pkg, pkg_enc, sizeof(pkg_enc), 0x37);
 

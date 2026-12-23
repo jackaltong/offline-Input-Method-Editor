@@ -84,7 +84,7 @@ class CleanLanguageSupplementsTest(unittest.TestCase):
 
         # README checks: up-to-date and no stale 1.24.0 / 890,498 / 同花顺 claims
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("MiniIME 1.59.0", readme)
+        self.assertIn("MiniIME 1.62.0", readme)
         self.assertTrue((ROOT / "app/src/main/assets/poslm.bin").exists())
         self.assertTrue((ROOT / "app/src/main/java/com/minime/ime/PosLm.java").exists())
         self.assertIn("作者立场声明", readme)
@@ -174,7 +174,7 @@ class CleanLanguageSupplementsTest(unittest.TestCase):
         self.assertIn("setAutoShift", kv_src)
         self.assertNotIn("空格左右滑动移动光标；开启选择后用箭头扩选", ime_src)
         self.assertIn("CC0 1.0 Universal", notice)
-        self.assertIn("505,979", readme)
+        self.assertIn("506,008", readme)
         self.assertNotIn("MiniIME 1.24.0", readme)
         self.assertNotIn("890,498", readme)
         self.assertNotIn("同花顺", readme)

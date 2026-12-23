@@ -8,5 +8,6 @@ package com.minime.ime;
  */
 final class BuildFlags {
     static final boolean REQUIRE_NATIVE_INTEGRITY = false;
+    static final boolean IS_PRO = false;
     private BuildFlags() {}
 }

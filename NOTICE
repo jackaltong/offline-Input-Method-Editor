@@ -1,4 +1,4 @@
-MiniIME — Legal, License, and Third-Party Data Notices (v1.59.0 Clean-Room Edition)
+MiniIME — Legal, License, and Third-Party Data Notices (v1.59.2 Clean-Room Edition)
 ===================================================================================
 
 Application Code & Architecture Separation
@@ -8,14 +8,10 @@ Application source code (Java, Android XML resources, JNI C/NEON inference code)
 is written independently for MiniIME. No third-party input method engine code is
 included.
 
-The application source code is licensed under the Apache License, Version 2.0
-(full text: `LICENSE`). It is a separate work from the data assets below.
-
 The application executable reads the offline data assets in `app/src/main/assets/`
 at runtime as independent data files (no static linking or code derivation from
-any ShareAlike work). The application code license does not override the licenses
-of the derived dictionary (CC BY-SA 4.0) and bigram (ODC-By 1.0 + CC BY 4.0)
-data assets described below.
+any ShareAlike work). Accordingly, the application source code is licensed
+separately from the derived CC BY-SA 4.0 dictionary and bigram data assets below.
 
 Clean-Room Audit (v1.36.0 – v1.36.1)
 ------------------------------------

@@ -125,7 +125,7 @@ public final class SetupActivity extends Activity {
 
         // Compact Header (single title, system ActionBar removed)
         TextView title = new TextView(this);
-        title.setText("MiniIME");
+        title.setText(BuildFlags.IS_PRO ? "MiniIME Pro" : "MiniIME Lite");
         title.setTextColor(colorText);
         title.setTextSize(24);
         title.setTypeface(null, Typeface.BOLD);
@@ -207,7 +207,7 @@ public final class SetupActivity extends Activity {
         try {
             version = "v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName + " · ";
         } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
-        foot.setText(version + "离线输入 · 无网络权限");
+        foot.setText(version + (BuildFlags.IS_PRO ? "Pro · " : "Lite · ") + "离线输入 · 无网络权限");
         foot.setTextColor(colorMuted);
         foot.setTextSize(11.5f);
         foot.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -1510,7 +1510,8 @@ public final class SetupActivity extends Activity {
         shell.addView(titleView);
 
         TextView metaView = new TextView(this);
-        metaView.setText("MiniIME 1.59.0 商用净室版 · Copyright © 2026 tonghuatuo, jiayuan");
+        metaView.setText("MiniIME 1.62.0 " + (BuildFlags.IS_PRO ? "Pro" : "Lite")
+                + " 商用净室版 · Copyright © 2026 tonghuatuo, jiayuan");
         metaView.setTextColor(muted);
         metaView.setTextSize(11.5f);
         LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
@@ -1564,7 +1565,7 @@ public final class SetupActivity extends Activity {
                 "轻量字符三元模型 charlm.bin", "ODC-By 1.0 + CC BY 4.0",
                 "基于 OPUS-OpenSubtitles 口语字幕与 FineWeb-2 现代中文统计的 CSR 量化字符三元组（仅用于 4 字及以上长句离线流畅度重排），无传染性条款。");
         addAssetItem(card2, fg, muted, accent, bg, darkVisualMode,
-                "本地 4M 重排模型", "Apache-2.0 / Skywork",
+                "本地神经网络重排模型", "Apache-2.0 / Skywork",
                 "权重按 Apache-2.0 授权；由 SkyPile-150B 精选分片（Skywork Community License）及项目原创合成短句训练，不含仅限科研语料。");
         addAssetItem(card2, fg, muted, accent, bg, darkVisualMode,
                 "离线联想表 next_phrases.tsv", "CC0 1.0 + 原创",

@@ -21,6 +21,9 @@ public final class PinyinEngine {
     private static final double TYPO_PENALTY = 5.0;
     private static final String TRAILING_CLAUSE_FUNC = "与于之以而则亦但其虽若因且即乃遂仍尚既并或及将把被使令属非";
     private static final String LEADING_BOUND_PARTICLE = "们呢吧吗嘛呀哇呐";
+    private static final String LEADING_TWO_CHAR_STRUCT = "的地第了";
+    private static final String LEADING_TWO_CHAR_FUNC = "与于之以而则亦但其虽若因且即乃遂仍尚既并或及属却";
+    private static final String LEADING_TWO_CHAR_CLASH = "届皆";
     private static final String NOMINAL_HEAD_SUFFIXES = "证部室馆店厂局院站器单卡费书表群率壳员官师券票";
     private static final String LEADING_ACTION_VERBS =
             "接倒喝烧拿取收寄买卖点洗关开切充交查修擦热煮煎泡订抢拖扫写看听打找换贴挂送带装拆搬放背穿脱戴刷晒烤蒸炖炒拌拧拔插按锁抹拍录画读练考签报领退补办跑骑坐赶吃借还租约请叫问帮教学做改删发存转提付结扣封调";
@@ -56,8 +59,11 @@ public final class PinyinEngine {
     private static final double INDEL_SUPPRESS_SCORE = Math.log1p(12000);
     private static final int EDIT_MIN_INPUT = 4, EDIT_MAX_INPUT = 40;
     private static final int RERANK_TOP_K = 16;
+    private static final int RERANK_TOP_K_PRO = 10;
     private static final int RERANK_CTX_TOP_K = 20;
+    private static final int RERANK_CTX_TOP_K_PRO = 20;
     private static final long RERANK_BUDGET_MS = 16L;
+    private static final long RERANK_BUDGET_MS_PRO = 32L;
     private static final double RERANK_NN_WEIGHT = 0.55;
     private static final double RERANK_SHORT3_NN_WEIGHT = 0.36;
     private static final double RERANK_MIXED_CLM_NN_WEIGHT = 0.24;
@@ -241,6 +247,14 @@ public final class PinyinEngine {
                 bonus -= 3.2;
             } else if (atEnd && currWord.length() == 2 && NON_VERB_LEADING_CLASH.indexOf(pCh) >= 0) {
                 bonus -= 1.8;
+            } else if (atEnd && prevIsFirstSeg && currWord.length() == 1) {
+                if (LEADING_TWO_CHAR_STRUCT.indexOf(pCh) >= 0) {
+                    bonus -= 3.8;
+                } else if (LEADING_TWO_CHAR_FUNC.indexOf(pCh) >= 0) {
+                    bonus -= 3.2;
+                } else if (LEADING_TWO_CHAR_CLASH.indexOf(pCh) >= 0) {
+                    bonus -= 2.5;
+                }
             }
         } else if (!positiveExplicit && prevWord.length() >= 2
                 && TRAILING_MODAL_PARTICLES.indexOf(prevWord.charAt(prevWord.length() - 1)) >= 0) {
@@ -267,7 +281,7 @@ public final class PinyinEngine {
             } else if (currWord.length() == 1) {
                 char ch = currWord.charAt(0);
                 if (TRAILING_CLAUSE_FUNC.indexOf(ch) >= 0) {
-                    bonus -= 3.2;
+                    bonus -= (prevWord.length() == 1 ? 4.2 : 3.2);
                 } else if (prevWord.length() >= 2) {
                     if (ch == '是') bonus -= 3.2;
                     else if (ch == '不') bonus -= 2.8;
@@ -360,7 +374,7 @@ public final class PinyinEngine {
                     }
                 }
             }
-            int beamWidth = n <= 12 ? BEAM : (end == n ? 32 : 16);
+            int beamWidth = n <= 10 ? (end == n ? 160 : BEAM) : (n <= 12 ? BEAM : (end == n ? 32 : 16));
             paths.set(end, ranked(choices, beamWidth));
         }
         return paths;
@@ -1487,6 +1501,17 @@ public final class PinyinEngine {
                 nnAfter = rerankTop(result, hasCtx, hasExactWord, input.length(), mode, useCharLm, usePosLm, mixedUsedBeamClm);
             }
         }
+        // When full sentence reranking did not run (e.g. context-free 2-char inputs like dishui/xudai),
+        // run a lightweight neural pass strictly over 1+1 composed 2-char slots drawn from clean so
+        // real unlisted compounds (抵税/续贷/公摊/封窗/戒糖) rise above high-frequency particle gibberish
+        // (地睡/地谁/第谁/低谁/但高) without disturbing any exact segCount==1 dict words or T9 completions.
+        if (nnAfter == null && neuralReranker != null && neuralReranker.isLoaded() && correctionEnabled
+                && !userPhrasePinned && breaks.isEmpty()
+                && (contextText == null || contextText.length() < 2)
+                && input.length() >= 4 && input.length() <= 12
+                && !clean.isEmpty() && result.size() > 1) {
+            rerankComposedTwoChar(result, clean, input.length(), max);
+        }
         // When AI reranking is off or timed out, still apply fast (< 0.2ms) CharTrigramLm + PosLm
         // reranking on eligible >=4-char sentences without mutating Cand.score margins.
         if (nnAfter == null && (useCharLm || usePosLm)) {
@@ -2290,14 +2315,19 @@ public final class PinyinEngine {
 
     private double[] rerankTop(List<Cand> result, boolean hasCtx, boolean hasExactWord,
                                int inputLen, int mode, boolean useCharLm, boolean usePosLm, boolean mixedUsedBeamClm) {
-        int topK = (!hasExactWord && inputLen <= 12) ? 24
-                : ((hasCtx && inputLen <= 10) ? RERANK_CTX_TOP_K : RERANK_TOP_K);
+        boolean largeModel = neuralReranker.isLargeModel();
+        int topK = largeModel
+                ? ((!hasExactWord && inputLen <= 12) ? 24
+                        : ((hasCtx && inputLen <= 10) ? RERANK_CTX_TOP_K_PRO : RERANK_TOP_K_PRO))
+                : ((!hasExactWord && inputLen <= 12) ? 24
+                        : ((hasCtx && inputLen <= 10) ? RERANK_CTX_TOP_K : RERANK_TOP_K));
+        long budgetMs = largeModel ? RERANK_BUDGET_MS_PRO : RERANK_BUDGET_MS;
         int k = Math.min(topK, result.size());
         List<String> words = new ArrayList<String>(k);
         for (int i = 0; i < k; i++) words.add(result.get(i).word);
         String ctx = hasCtx ? contextText : "";
         long t0 = System.nanoTime();
-        double[] nn = neuralReranker.scoreBatch(ctx, words, RERANK_BUDGET_MS);
+        double[] nn = neuralReranker.scoreBatch(ctx, words, budgetMs);
         if (nn == null) return null; // timed out -> caller falls back to CharTrigramLm/PosLm or base order
 
         double[] clmDelta = useCharLm ? computeCharLmDeltas(result, k, inputLen) : null;
@@ -2309,7 +2339,8 @@ public final class PinyinEngine {
         double[] nnPrior = null;
         if (hasCtx) {
             long spentMs = (System.nanoTime() - t0) / 1_000_000L;
-            long remMs = RERANK_BUDGET_MS - spentMs;
+            long remMs = budgetMs - spentMs;
+            if (largeModel && remMs < 10L) remMs = 10L;
             if (remMs >= 4L) {
                 nnPrior = neuralReranker.scoreBatch("", words, remMs);
             }
@@ -2402,7 +2433,13 @@ public final class PinyinEngine {
                     // rarer domain nouns (e.g. 红烧->桂鱼/鳜鱼, 降准->降息). Cap negative PMI at -2.5
                     // so rare-character sparsity in the 4M model does not crush valid domain words.
                     double pmi = Math.max(-2.5, Math.min(8.0, nn[i] - nnPrior[i]));
-                    s = c.score + RERANK_PMI_WEIGHT * pmi;
+                    if (largeModel) {
+                        double ctxDelta = Math.max(-12.0, Math.min(12.0,
+                                (nn[i] / charLens[i] - meanPerChar) * refLen));
+                        s = c.score + 0.72 * pmi + 0.22 * ctxDelta;
+                    } else {
+                        s = c.score + RERANK_PMI_WEIGHT * pmi;
+                    }
                 }
             } else {
                 // Length-normalized per-character fluency eliminates the ~-4.2 nats/char sum bias
@@ -3265,6 +3302,180 @@ public final class PinyinEngine {
             if (!result.contains(parts)) result.add(parts);
         }
         return result;
+    }
+
+    private boolean isComposedTwoChar(Cand c, int inputLen) {
+        if (c == null || c.segCount != 2 || c.events != 0 || c.key.length() != inputLen) return false;
+        if (c.word.length() != 2 || c.word.codePointCount(0, c.word.length()) != 2) return false;
+        if (userLexicon != null && userLexicon.count(c.word) > 0) return false;
+        return true;
+    }
+
+    private boolean isRarePolyphonicReading(Dict.Entry e) {
+        if (e == null || e.word.length() != 1 || e.freq >= 800) return false;
+        String primary = dict.primaryPinyinOf(e.word);
+        return primary != null && !primary.equals(e.key);
+    }
+
+    private boolean isCommonTwoCharChars(Cand c) {
+        if (c == null || c.entry == null || c.previous == null || c.previous.entry == null) return false;
+        Dict.Entry e1 = c.previous.entry;
+        Dict.Entry e2 = c.entry;
+        if (e1.freq < 30 || e2.freq < 30) return false;
+        if (isRarePolyphonicReading(e1) || isRarePolyphonicReading(e2)) return false;
+        return neuralReranker.hasAllChars(c.word);
+    }
+
+    /**
+     * Lightweight neural fluency reranking strictly for 2-char 1+1 composed slots.
+     * Draws up to 32 vocab-safe, per-character-diversity-capped 1+1 candidates from the
+     * wider {@code clean} beam (so unlisted real compounds like 抵税/续贷/公摊/封窗/戒糖 buried
+     * beneath repeated X+谁 / X+带 unigram noise enter the neural pool without UNK distortion),
+     * scores them in a single fast NEON pass (~1.5-2.5ms for 2-char strings), refills ONLY the
+     * 1+1 slots (preserving all exact segCount==1 dict words, user phrases, and T9 completions
+     * in their exact positions), and prunes/demotes severe 1+1 gibberish (地睡/低谁/第税).
+     */
+    private void rerankComposedTwoChar(List<Cand> result, List<Cand> clean, int inputLen, int max) {
+        List<Integer> slotIndices = new ArrayList<>();
+        java.util.Set<String> fixedWords = new java.util.HashSet<>();
+        boolean hasExactSeg1 = false;
+        for (int i = 0; i < result.size(); i++) {
+            Cand c = result.get(i);
+            if (isComposedTwoChar(c, inputLen)) {
+                slotIndices.add(i);
+            } else {
+                fixedWords.add(c.word);
+                if (c.segCount <= 1 && c.events == 0 && c.key.length() == inputLen) {
+                    hasExactSeg1 = true;
+                }
+            }
+        }
+        if (slotIndices.isEmpty()) return;
+
+        boolean largeModel = neuralReranker.isLargeModel();
+        int poolCap = 144;
+        List<Cand> pool = new ArrayList<>(poolCap);
+        java.util.Set<String> seen = new java.util.HashSet<>(192);
+        List<Cand> cleanSorted = ranked(clean, clean.size());
+        // Because NeuralReranker.scoreBatch uses a prefix trie, scoring up to 144 2-char pairs
+        // sharing <= 16 distinct first characters requires only ~17 transformer steps (~1-2ms NEON)
+        // while guaranteeing unlisted compounds like 抵税/续贷/公摊/戒糖 are never starved out.
+        for (int i = 0; i < cleanSorted.size() && pool.size() < poolCap; i++) {
+            Cand c = cleanSorted.get(i);
+            if (!isComposedTwoChar(c, inputLen) || !isCommonTwoCharChars(c)) continue;
+            if (fixedWords.contains(c.word)) continue;
+            if (userLexicon != null && userLexicon.isDeleted(c.word)) continue;
+            if (seen.add(c.word)) {
+                pool.add(c);
+            }
+        }
+        if (pool.size() <= 1) return;
+
+        List<String> words = new ArrayList<>(pool.size());
+        for (Cand c : pool) words.add(c.word);
+        double[] nnScores = neuralReranker.scoreBatch("", words, largeModel ? 24L : 14L);
+        if (nnScores == null || nnScores.length != pool.size()) return;
+
+        // For the larger 12.5M Pro model (sharper <BOS>->c1 sentence-start prior), separate
+        // log P(c1|<BOS>) from conditional cohesion log P(c2|<BOS>,c1) via a single <BOS> pass
+        // (~0.2 ms) so high-frequency sentence starters (需/所/共) do not double-count over true
+        // unlisted compounds (续贷/锁单/戒糖).
+        Map<Character, Double> firstCharLp = null;
+        if (largeModel) {
+            List<String> firstChars = new ArrayList<>(24);
+            java.util.Set<Character> fcSeen = new java.util.HashSet<>(32);
+            for (Cand c : pool) {
+                char c1 = c.word.charAt(0);
+                if (fcSeen.add(c1)) firstChars.add(String.valueOf(c1));
+            }
+            double[] fcScores = neuralReranker.scoreBatch("", firstChars, 8L);
+            if (fcScores != null && fcScores.length == firstChars.size()) {
+                firstCharLp = new HashMap<>(firstChars.size() * 2);
+                for (int i = 0; i < firstChars.size(); i++) {
+                    if (!Double.isNaN(fcScores[i])) {
+                        firstCharLp.put(firstChars.get(i).charAt(0), fcScores[i]);
+                    }
+                }
+            }
+        }
+
+        double bestNn = Double.NEGATIVE_INFINITY;
+        for (double s : nnScores) {
+            if (!Double.isNaN(s) && s > bestNn) bestNn = s;
+        }
+        if (bestNn == Double.NEGATIVE_INFINITY) return;
+
+        final double[] fused = new double[pool.size()];
+        Integer[] order = new Integer[pool.size()];
+        for (int i = 0; i < pool.size(); i++) {
+            order[i] = i;
+            double nn = Double.isNaN(nnScores[i]) ? (bestNn - 6.0) : nnScores[i];
+            if (firstCharLp != null && !Double.isNaN(nnScores[i])) {
+                Double lp1 = firstCharLp.get(pool.get(i).word.charAt(0));
+                if (lp1 != null) {
+                    double lp2 = nn - lp1;
+                    nn = 0.78 * lp1 + 1.15 * lp2;
+                }
+            }
+            fused[i] = 0.16 * pool.get(i).score + nn;
+        }
+        Arrays.sort(order, new java.util.Comparator<Integer>() {
+            @Override
+            public int compare(Integer a, Integer b) {
+                int cmp = Double.compare(fused[b], fused[a]);
+                return cmp != 0 ? cmp : Double.compare(pool.get(b).score, pool.get(a).score);
+            }
+        });
+
+        Map<String, Double> nnMap = new HashMap<>(pool.size() * 2);
+        for (int i = 0; i < pool.size(); i++) {
+            if (!Double.isNaN(nnScores[i])) nnMap.put(pool.get(i).word, nnScores[i]);
+        }
+
+        int refill = Math.min(slotIndices.size(), order.length);
+        for (int k = 0; k < refill; k++) {
+            result.set(slotIndices.get(k), pool.get(order[k]));
+        }
+        // When T9 completions/corrections left room below max, also surface up to 3 additional
+        // high-fluency 1+1 composed candidates (e.g. unlisted 抵税/续贷/封窗) on Page 1.
+        int extraAdded = 0;
+        for (int k = refill; k < order.length && result.size() < max && extraAdded < 3; k++) {
+            Cand extra = pool.get(order[k]);
+            Double nn = nnMap.get(extra.word);
+            if (nn == null || nn < -17.5 || nn < bestNn - 2.0) break;
+            if (!contains(result, extra.word)) {
+                result.add(extra);
+                extraAdded++;
+            }
+        }
+
+        // Prune excessive unattested 1+1 gibberish (e.g. 地睡/低谁/第税/敌谁) once sufficient
+        // exact or fluent candidates exist, keeping top fluent 1+1 slots and all exact words intact.
+        List<Cand> kept = new ArrayList<>(result.size());
+        int keptTwoChar = 0;
+        for (int i = 0; i < result.size(); i++) {
+            Cand c = result.get(i);
+            if (isComposedTwoChar(c, inputLen)) {
+                Double nn = nnMap.get(c.word);
+                boolean fluent = nn != null && nn >= Math.max(-18.2, bestNn - 2.4);
+                boolean severe = nn != null
+                        && ((nn < -18.4 && nn < bestNn - 2.3)
+                            || (hasExactSeg1 && nn < -19.0));
+                int minKeep = hasExactSeg1 ? 2 : 5;
+                if (severe && keptTwoChar >= minKeep && (i > 0 || hasExactSeg1)) {
+                    continue;
+                }
+                if (!fluent && nn == null && keptTwoChar >= minKeep && (i > 0 || hasExactSeg1)) {
+                    continue;
+                }
+                keptTwoChar++;
+            }
+            kept.add(c);
+        }
+        if (kept.size() < result.size() && !kept.isEmpty()) {
+            result.clear();
+            result.addAll(kept);
+        }
     }
 
     private void filterDeleted(List<Cand> list) {

@@ -110,6 +110,8 @@ public final class ImeService extends InputMethodService implements KeyboardView
     private String englishPrefix = "";
     private long lastEnglishCommitMs;
     private int englishFontStyle = EnglishFontStyle.STYLE_DEFAULT;
+    private int fieldFontBypassReason = EnglishFontStyle.BYPASS_NONE;
+    private boolean fieldFontManualOverride;
     private boolean seniorUpper26;
     private boolean nineKey;
     private int oneHandedMode = OneHandedLayout.MODE_OFF;
@@ -335,12 +337,35 @@ public final class ImeService extends InputMethodService implements KeyboardView
         if (keyboardView != null) keyboardView.setSeniorUpper26(seniorUpper26);
     }
 
+    private int effectiveEnglishFontStyle() {
+        int reason = secureField ? EnglishFontStyle.BYPASS_PASSWORD : fieldFontBypassReason;
+        return EnglishFontStyle.resolveEffectiveStyle(englishFontStyle, reason, fieldFontManualOverride);
+    }
+
+    private boolean isEnglishFontAutoBypassed() {
+        return EnglishFontStyle.isFancy(englishFontStyle)
+                && !secureField
+                && fieldFontBypassReason != EnglishFontStyle.BYPASS_NONE
+                && !fieldFontManualOverride;
+    }
+
+    private void syncKeyboardEnglishFont() {
+        if (keyboardView == null) return;
+        keyboardView.setEnglishFontState(effectiveEnglishFontStyle(),
+                isEnglishFontAutoBypassed(), fieldFontBypassReason);
+    }
+
     @Override
     public void onEnglishFontStyle(int style) {
         int next = EnglishFontStyle.sanitize(style);
         englishFontStyle = next;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(KEY_EN_FONT, next).apply();
-        if (keyboardView != null) keyboardView.setEnglishFontStyle(next);
+        if (!secureField && fieldFontBypassReason != EnglishFontStyle.BYPASS_NONE) {
+            fieldFontManualOverride = EnglishFontStyle.isFancy(next);
+        } else {
+            fieldFontManualOverride = false;
+        }
+        syncKeyboardEnglishFont();
         if (!chinese && !englishPrefix.isEmpty()) {
             publishEnglishCandidates(englishPrefix);
         }
@@ -398,7 +423,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
         keyboardView.setPage(page);
         keyboardView.setOneHandedMode(oneHandedMode, false);
         keyboardView.setSeniorUpper26(seniorUpper26);
-        keyboardView.setEnglishFontStyle(englishFontStyle);
+        syncKeyboardEnglishFont();
         keyboardView.setFrequentHintEnabled(frequentHintEnabled);
         inputRoot = new android.widget.FrameLayout(this) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
@@ -444,6 +469,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
         resumeUnresolvedInput = false;
         finishEnglishPreview();
         secureField = isPasswordField(info);
+        if (!restarting) fieldFontManualOverride = false;
         undo = null;
         lastCommittedWord = "";
         lastDeletedDigit = 0;
@@ -480,6 +506,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
         undo = null;
         selectionAnchor = -1;
         secureField = isPasswordField(info);
+        if (!restarting) fieldFontManualOverride = false;
         configureField(info);
         reloadImportedAsync();
         if (!resume) {
@@ -506,6 +533,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
             applyKeyboardTheme(KeyboardTheme.load(this));
             keyboardView.reloadBackground();
             keyboardView.setSecure(secureField);
+            syncKeyboardEnglishFont();
             keyboardView.setNineKey(nineKey);
             keyboardView.setChineseMode(chinese);
             keyboardView.setPage(page);
@@ -663,9 +691,10 @@ public final class ImeService extends InputMethodService implements KeyboardView
         mixedCandidates.clear();
         if (!englishPrefix.isEmpty()) {
             List<String> rawCands = englishLexicon.english(englishPrefix, 40);
-            if (EnglishFontStyle.isFancy(englishFontStyle)) {
+            int activeFont = effectiveEnglishFontStyle();
+            if (EnglishFontStyle.isFancy(activeFont)) {
                 for (String w : rawCands) {
-                    candidates.add(EnglishFontStyle.encode(w, englishFontStyle));
+                    candidates.add(EnglishFontStyle.encode(w, activeFont));
                 }
             } else {
                 candidates.addAll(rawCands);
@@ -720,7 +749,14 @@ public final class ImeService extends InputMethodService implements KeyboardView
         } else {
             fieldAutoCapMode = EnglishAutoCap.MODE_SENTENCES;
         }
-        if (keyboardView != null) keyboardView.setPage(page);
+        fieldFontBypassReason = (info == null)
+                ? EnglishFontStyle.BYPASS_NONE
+                : EnglishFontStyle.classifyFieldBypass(info.inputType, info.imeOptions, info.hintText, info.fieldName);
+        if (secureField) fieldFontBypassReason = EnglishFontStyle.BYPASS_PASSWORD;
+        if (keyboardView != null) {
+            keyboardView.setPage(page);
+            syncKeyboardEnglishFont();
+        }
     }
 
     @Override
@@ -746,8 +782,8 @@ public final class ImeService extends InputMethodService implements KeyboardView
             // (WebView, email/login inputs, custom TextWatchers) can NEVER duplicate
             // characters such as "@qq" -> "qqq" or ".com" -> ".ccocom".
             CharSequence prevSel = secureField ? null : ic.getSelectedText(0);
-            int activeFont = (page == KeyboardView.PAGE_LETTERS && !secureField)
-                    ? englishFontStyle : EnglishFontStyle.STYLE_DEFAULT;
+            int activeFont = (page == KeyboardView.PAGE_LETTERS)
+                    ? effectiveEnglishFontStyle() : EnglishFontStyle.STYLE_DEFAULT;
             String chStr = EnglishFontStyle.encodeChar(c, activeFont);
             ic.commitText(chStr, 1);
             lastEnglishCommitMs = android.os.SystemClock.uptimeMillis();
@@ -1357,9 +1393,10 @@ public final class ImeService extends InputMethodService implements KeyboardView
         mixedCandidates.clear();
         if (!chinese) {
             if (englishSuggestions && !secureField && !englishPrefix.isEmpty()) {
+                int activeFont = effectiveEnglishFontStyle();
                 for (String w : englishLexicon.english(englishPrefix, 40)) {
-                    candidates.add(EnglishFontStyle.isFancy(englishFontStyle)
-                            ? EnglishFontStyle.encode(w, englishFontStyle) : w);
+                    candidates.add(EnglishFontStyle.isFancy(activeFont)
+                            ? EnglishFontStyle.encode(w, activeFont) : w);
                 }
             }
             if (keyboardView != null) {
@@ -1800,7 +1837,7 @@ public final class ImeService extends InputMethodService implements KeyboardView
             // Direct-commit English completion (supports both default ASCII and Unicode fancy fonts):
             // verify live text before cursor matches styled/plain prefix before replacing or appending.
             String prefix = englishPrefix;
-            int activeFont = secureField ? EnglishFontStyle.STYLE_DEFAULT : englishFontStyle;
+            int activeFont = effectiveEnglishFontStyle();
             clearEnglishSuggestions();
             clearLastCommittedWord();
             if (!prefix.isEmpty()) {

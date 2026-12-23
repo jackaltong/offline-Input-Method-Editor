@@ -243,6 +243,113 @@ public final class CompoundRankingTest {
         checkRank(engine, "dagaiba", Dict.MODE_FULL, "大概吧", 1);
         checkRank(engine, "wozhidaola", Dict.MODE_FULL, "我知道啦", 1);
 
+        // 8. Two-char 1+1 compositional fluency, structural-particle anti-gibberish,
+        //    rare-polyphonic-reading guard & modern 2-char lexicon (v1.59.2)
+        checkRank(engine, "dishui", Dict.MODE_FULL, "抵税", 1);
+        checkRank(engine, Dict.digitsOf("dishui"), Dict.MODE_T9, "抵税", 1);
+        List<String> dishuiFull25 = engine.candidates("dishui", 25, Dict.MODE_FULL);
+        List<String> dishuiT925 = engine.candidatesT9(Dict.digitsOf("dishui"), 25);
+        for (String junk : new String[]{"地睡", "低谁", "第睡", "第税", "的谁", "低说", "提水"}) {
+            check("26k dishui suppresses gibberish/rare-poly: " + junk,
+                    !dishuiFull25.contains(junk), "got=" + dishuiFull25);
+            check("T9 dishui suppresses gibberish: " + junk,
+                    !dishuiT925.contains(junk), "got=" + dishuiT925);
+        }
+        // T9 dishui page 1 must also suppress structural particle 1+1 flood (地谁/第谁/地水/第水/底谁/敌谁)
+        for (String t9Junk : new String[]{"地谁", "第谁", "地水", "第水", "底谁", "敌谁"}) {
+            check("T9 dishui suppresses particle flood: " + t9Junk,
+                    !dishuiT925.contains(t9Junk), "got=" + dishuiT925);
+        }
+        // Even with AI reranking disabled, dishui -> 抵税 #1 and particle gibberish stays suppressed
+        engine.setNeuralReranker(null);
+        checkRank(engine, "dishui", Dict.MODE_FULL, "抵税", 1);
+        checkRank(engine, Dict.digitsOf("dishui"), Dict.MODE_T9, "抵税", 1);
+        List<String> dishuiT9NoNn = engine.candidatesT9(Dict.digitsOf("dishui"), 25);
+        check("T9 dishui AI-off suppresses 第谁/的谁",
+                !dishuiT9NoNn.contains("第谁") && !dishuiT9NoNn.contains("的谁"), "got=" + dishuiT9NoNn);
+        engine.setNeuralReranker(reranker);
+
+        // Modern everyday 2-char words across finance / commerce / work / social / life (26k + T9)
+        String[][] listed2Char = {
+                {"shuidian", "税点", "2", "5"},
+                {"dianzi", "垫资", "5", "8"},
+                {"zhongqian", "中签", "1", "4"},
+                {"dingtou", "定投", "1", "4"},
+                {"fanxian", "返现", "4", "10"},
+                {"duangong", "断供", "1", "5"},
+                {"fapai", "法拍", "2", "5"},
+                {"koufei", "扣费", "1", "4"},
+                {"baodan", "爆单", "4", "10"},
+                {"qiangdan", "抢单", "1", "5"},
+                {"fugou", "复购", "1", "5"},
+                {"daofu", "到付", "2", "8"},
+                {"qujian", "取件", "3", "8"},
+                {"jijian", "寄件", "2", "8"},
+                {"bikeng", "避坑", "1", "5"},
+                {"tice", "提测", "1", "5"},
+                {"fengban", "封版", "2", "6"},
+                {"tiankeng", "填坑", "2", "6"},
+                {"beitiao", "背调", "1", "5"},
+                {"zhangxin", "涨薪", "2", "6"},
+                {"daoxiu", "倒休", "1", "5"},
+                {"guoshen", "过审", "1", "5"},
+                {"siyu", "私域", "4", "10"},
+                {"lahei", "拉黑", "1", "4"},
+                {"huguan", "互关", "1", "5"},
+                {"cuigeng", "催更", "1", "5"},
+                {"yanghao", "养号", "1", "6"},
+                {"nuoche", "挪车", "1", "4"},
+                {"guaceng", "剐蹭", "1", "4"},
+                {"quanwu", "全屋", "2", "6"},
+                {"kongtang", "控糖", "1", "5"},
+                {"shuasuan", "刷酸", "1", "5"},
+                {"pinzhuo", "拼桌", "1", "5"},
+                {"jiala", "加辣", "1", "5"},
+                {"weitang", "微糖", "1", "5"},
+        };
+        for (String[] row : listed2Char) {
+            checkRank(engine, row[0], Dict.MODE_FULL, row[1], Integer.parseInt(row[2]));
+            checkRank(engine, Dict.digitsOf(row[0]), Dict.MODE_T9, row[1], Integer.parseInt(row[3]));
+        }
+
+        // Held-out UNLISTED 2-char 1+1 compositional generalization cases (verified absent from dict.bin!)
+        String[][] unlisted2Char = {
+                {"xudai", "续贷", "2"},
+                {"tuiliu", "推流", "2"},
+                {"zhuigeng", "追更", "2"},
+                {"puzhuan", "铺砖", "2"},
+                {"diujian", "丢件", "2"},
+                {"zhuigao", "追高", "3"},
+                {"duangeng", "断更", "3"},
+                {"kongka", "控卡", "4"},
+                {"tuicha", "退差", "4"},
+                {"tuidan", "退单", "5"},
+                {"touliu", "投流", "5"},
+                {"queka", "缺卡", "5"},
+                {"fengchuang", "封窗", "5"},
+                {"suodan", "锁单", "6"},
+                {"jietang", "戒糖", "7"},
+                {"gongtan", "公摊", "8"},
+        };
+        for (String[] row : unlisted2Char) {
+            boolean inDict = false;
+            for (Dict.Entry de : dict.exact(row[0], Dict.MODE_FULL)) {
+                if (row[1].equals(de.word)) { inDict = true; break; }
+            }
+            check("Unlisted generalization guard (" + row[1] + " not atomic in dict.bin)", !inDict, "found in dict");
+            checkRank(engine, row[0], Dict.MODE_FULL, row[1], Integer.parseInt(row[2]));
+        }
+        // Polyphonic rare-reading & UNK anti-hijacking guards
+        List<String> xudaiTop = engine.candidates("xudai", 8, Dict.MODE_FULL);
+        check("xudai polyphonic guard: 续贷 beats 许大/需大",
+                !xudaiTop.isEmpty() && "续贷".equals(xudaiTop.get(0)), "got=" + xudaiTop);
+        List<String> paodanTop5 = engine.candidates("paodan", 5, Dict.MODE_FULL);
+        check("paodan polyphonic guard: no 跑石 in top-5",
+                !paodanTop5.contains("跑石"), "got=" + paodanTop5);
+        List<String> shuasuanTop5 = engine.candidates("shuasuan", 5, Dict.MODE_FULL);
+        check("shuasuan UNK guard: no 誜算 in top-5",
+                !shuasuanTop5.contains("誜算"), "got=" + shuasuanTop5);
+
         System.out.printf(Locale.ROOT, "CompoundRankingTest %s: %d checks (%d failures)%n",
                 failures == 0 ? "PASS" : "FAIL", checks, failures);
         if (failures > 0) System.exit(1);

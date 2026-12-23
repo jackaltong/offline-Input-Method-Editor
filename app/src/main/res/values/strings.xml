@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">MiniIME</string>
     <string name="subtype_zh">中文（拼音）</string>
+    <string name="import_dict_label">导入到 MiniIME 词库</string>
 </resources>

@@ -38,7 +38,7 @@ jobs:
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_*.py'
 
   build:
-    name: Build APK
+    name: Build Lite & Pro APKs
     runs-on: ubuntu-latest
     needs: test
     steps:
@@ -64,17 +64,22 @@ jobs:
             echo "ANDROID_NDK_HOME=$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1)"
           } >> "$GITHUB_ENV"
 
-      - name: Build, align and sign
-        run: bash tools/build_apk.sh
+      - name: Build, align and sign Lite & Pro
+        run: |
+          EDITION=lite bash tools/build_apk.sh
+          EDITION=pro bash tools/build_apk.sh
 
-      - name: Verify APK
+      - name: Verify APKs
         run: |
           "$BUILD_TOOLS/apksigner" verify --print-certs MiniIME.apk
-          ls -lh MiniIME.apk
+          "$BUILD_TOOLS/apksigner" verify --print-certs MiniIME-pro.apk
+          ls -lh MiniIME.apk MiniIME-pro.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MiniIME-apk
-          path: MiniIME.apk
+          name: MiniIME-apks
+          path: |
+            MiniIME.apk
+            MiniIME-pro.apk
           if-no-files-found: error
           retention-days: 14

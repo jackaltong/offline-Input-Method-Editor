@@ -1,0 +1,33 @@
+{
+  "version": "1.62.0",
+  "versionCode": 102,
+  "minSdk": 21,
+  "targetSdk": 34,
+  "releasedAt": "2026-12-23",
+  "signingCertSha256": "a6acb53cecc08fb30b2e64bfb1c85148d6a552724bdcd3968952b28d336c24b0",
+  "notes": "docs/iterations/ITERATION-1.62.0.md",
+  "editions": [
+    {
+      "edition": "lite",
+      "package": "com.minime.ime",
+      "label": "MiniIME",
+      "apk": "MiniIME-1.62.0-lite.apk",
+      "sizeBytes": 13081765,
+      "sha256": "d5c508c34f6a8fb403b1dac7bfedd156f5ac06066073ba626d333cf540cb0615"
+    },
+    {
+      "edition": "pro",
+      "package": "com.minime.ime.pro",
+      "label": "MiniIME Pro",
+      "apk": "MiniIME-1.62.0-pro.apk",
+      "sizeBytes": 20159653,
+      "sha256": "63db11a2b8f4a3f64254ff64a838b4d206b51d612eacb78cbbc33d2ff69eabbf"
+    }
+  ],
+  "highlights": [
+    "统一双版本主干：以 1.59.2 引擎、现代词库（+80 现代常用词、未登录二字词神经拉升、条件 PMI、花体字输入框智能回退）为基础，同步交付 Lite 与 Pro 双版本",
+    "ARMv8.2 sdot 硬件点积加速：单一 arm64-v8a .so 内运行时自动探测 HWCAP_ASIMDDP，主流 64 位手机提速 2-3x，老机型无缝回退原 NEON 路径",
+    "双包名同机并存 + 共用官方签名：Lite（com.minime.ime，12.5 MB）直接覆盖旧版保数据；Pro（com.minime.ime.pro，19.2 MB）同机并存随时切换对比",
+    "Pro 端侧高精度模型适配：运行时 isLargeModel() 自动校准候选预算与上下文权重，冻结千句测试集 Top-1 提升 +2.5 pp，精选日常口语提升 +4.0 pp"
+  ]
+}

@@ -31,7 +31,9 @@ public final class NextWordPredictor {
 
     private static final Charset UTF8 = Charset.forName("UTF-8");
     private static final int RERANK_POOL = 20;
+    private static final int RERANK_POOL_PRO = 14;
     private static final long RERANK_BUDGET_MS = 12L;
+    private static final long RERANK_BUDGET_MS_PRO = 22L;
     private static final int MAX_TRIGGER_CAP = 10;
 
     /** Negation / meta-speech cues immediately preceding a phrase trigger that invert its intent. */
@@ -201,10 +203,12 @@ public final class NextWordPredictor {
         // 4. Context-aware 4M neural LM reranking on top-K candidates (~2-4 ms on ARM NEON)
         String nnCtx = afterComma ? ctx + "，" : ctx;
         if (useNeural && neuralReranker != null && neuralReranker.isLoaded() && pool.size() > 1) {
-            int k = Math.min(RERANK_POOL, pool.size());
+            boolean largeModel = neuralReranker.isLargeModel();
+            int k = Math.min(largeModel ? RERANK_POOL_PRO : RERANK_POOL, pool.size());
+            long budgetMs = largeModel ? RERANK_BUDGET_MS_PRO : RERANK_BUDGET_MS;
             List<String> top = pool.subList(0, k);
             long tStart = System.nanoTime();
-            double[] nn = neuralReranker.scoreBatch(nnCtx, top, RERANK_BUDGET_MS);
+            double[] nn = neuralReranker.scoreBatch(nnCtx, top, budgetMs);
             if (nn != null) {
                 // When earlier sentence context precedes the matched trigger (e.g. "一天没吃饭了我真的"
                 // or "对不起我真的"), compute Conditional PMI = log P(w | fullCtx) - log P(w | trigger)
@@ -215,7 +219,7 @@ public final class NextWordPredictor {
                 boolean hasExtraPrefix = ctx.length() >= 5 && ctx.length() >= matchedTriggerLen + 2;
                 if (hasExtraPrefix && !afterComma) {
                     long elapsedMs = (System.nanoTime() - tStart) / 1_000_000L;
-                    long remMs = Math.max(4L, RERANK_BUDGET_MS - elapsedMs);
+                    long remMs = Math.max(largeModel ? 8L : 4L, budgetMs - elapsedMs);
                     String priorCtx = (matchedTriggerLen > 0 && matchedTriggerLen < ctx.length())
                             ? ctx.substring(ctx.length() - matchedTriggerLen)
                             : "";

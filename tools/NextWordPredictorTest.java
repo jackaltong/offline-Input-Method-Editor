@@ -59,9 +59,9 @@ public final class NextWordPredictorTest {
         int ctxHungryRank = hungry.indexOf("饿了");
         check("hungry context promotes 饿了 over bare 我真的 (" + ctxHungryRank + " < " + baseHungryRank + "): " + hungry,
                 ctxHungryRank >= 0 && ctxHungryRank < baseHungryRank && ctxHungryRank < 6);
-        check("apology context ranks 不是故意的 or 错了 in top-3: " + sorry,
-                sorry.subList(0, Math.min(3, sorry.size())).contains("不是故意的")
-                        || sorry.subList(0, Math.min(3, sorry.size())).contains("错了"));
+        check("apology context ranks 不是故意的 or 错了 in top-2: " + sorry,
+                sorry.subList(0, Math.min(2, sorry.size())).contains("不是故意的")
+                        || sorry.subList(0, Math.min(2, sorry.size())).contains("错了"));
         check("apology context keeps 饿了 out of top-4: " + sorry,
                 !sorry.subList(0, Math.min(4, sorry.size())).contains("饿了"));
 
